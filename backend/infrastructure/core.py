@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import struct
 import subprocess
 import threading
@@ -58,16 +59,43 @@ def _b64(data: str | bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+def _agent_socket() -> str | None:
+    """Return a usable SSH agent socket path, if one is available."""
+    candidates = [os.environ.get("SSH_AUTH_SOCK"), os.environ.get("SSH_AGENT_SOCKET")]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            if stat.S_ISSOCK(os.stat(candidate).st_mode):
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _ssh_config_args() -> list[str]:
+    """Use the user's SSH config only when it is safe for this process owner."""
+    path = os.path.join(os.path.expanduser("~"), ".ssh", "config")
+    try:
+        st = os.stat(path)
+    except OSError:
+        return []
+    if st.st_uid != os.geteuid() or (st.st_mode & 0o022):
+        # Docker mounts host ~/.ssh read-only with host ownership, which
+        # OpenSSH rejects as "Bad owner or permissions"; ignore that config.
+        return ["-F", "/dev/null"]
+    return []
+
+
 def _run_ssh(server: dict[str, Any], script: str, timeout: int = 30) -> str:
-    """Run a bash script over SSH using sshpass (password in SSHPASS env)."""
+    """Run a bash script over SSH using either a password or local SSH keys."""
     host = str(server["ssh_host"])
     port = int(server["ssh_port"])
     user = str(server["ssh_user"])
-    password = str(server.get("ssh_password") or "")
+    auth = str(server.get("ssh_auth") or "password").strip().lower()
     env = os.environ.copy()
-    env["SSHPASS"] = password
-    cmd = [
-        "sshpass", "-e", "ssh",
+    common = [
+        *_ssh_config_args(),
         "-o", "StrictHostKeyChecking=no",
         "-o", "UserKnownHostsFile=/dev/null",
         "-o", "LogLevel=ERROR",
@@ -76,6 +104,24 @@ def _run_ssh(server: dict[str, Any], script: str, timeout: int = 30) -> str:
         "-o", "ServerAliveCountMax=2",
         "-p", str(port), f"{user}@{host}", "bash -s",
     ]
+    if auth == "key":
+        env.pop("SSHPASS", None)
+        agent = _agent_socket()
+        if agent:
+            env["SSH_AUTH_SOCK"] = agent
+        else:
+            env.pop("SSH_AUTH_SOCK", None)
+        cmd = [
+            "ssh",
+            "-o", "BatchMode=yes",
+            "-o", "PreferredAuthentications=publickey",
+            "-o", "PasswordAuthentication=no",
+            "-o", "KbdInteractiveAuthentication=no",
+            *common,
+        ]
+    else:
+        env["SSHPASS"] = str(server.get("ssh_password") or "")
+        cmd = ["sshpass", "-e", "ssh", *common]
     try:
         proc = subprocess.run(
             cmd, input=script, text=True, capture_output=True, timeout=timeout, env=env
@@ -85,8 +131,17 @@ def _run_ssh(server: dict[str, Any], script: str, timeout: int = 30) -> str:
     except FileNotFoundError as exc:
         raise AppError("sshpass/ssh not available in the dashboard image") from exc
     if proc.returncode != 0:
-        msg = (proc.stderr or proc.stdout or f"ssh failed with exit {proc.returncode}").strip()
-        raise AppError(msg[-800:])
+        raw = (proc.stderr or proc.stdout or f"ssh failed with exit {proc.returncode}").strip()
+        msg = raw[-800:]
+        if auth == "key" and (
+            "permission denied" in raw.lower() or "publickey" in raw.lower()
+        ):
+            msg += (
+                "\nSSH key authentication failed. The tower uses local system keys "
+                "(~/.ssh, mounted read-only in Docker) and a forwarded SSH agent if available. "
+                "Make sure a key accepted by the server is present."
+            )
+        raise AppError(msg)
     return proc.stdout
 
 
@@ -112,10 +167,21 @@ def _validate_server_payload(data: dict[str, Any], existing: dict[str, Any] | No
     name = str(data.get("name") or (existing or {}).get("name") or "").strip()
     ssh_host = str(data.get("ssh_host") or (existing or {}).get("ssh_host") or "").strip()
     ssh_user = str(data.get("ssh_user") or (existing or {}).get("ssh_user") or "").strip()
-    ssh_password = data.get("ssh_password")
-    if ssh_password is None:
-        ssh_password = (existing or {}).get("ssh_password", "")
-    ssh_password = str(ssh_password)
+    ssh_auth_raw = data.get("ssh_auth")
+    if ssh_auth_raw is None:
+        ssh_auth_raw = (existing or {}).get("ssh_auth") or "password"
+    ssh_auth = str(ssh_auth_raw).strip().lower()
+    if ssh_auth not in ("password", "key"):
+        raise AppError("Invalid SSH authentication method")
+    if ssh_auth == "key":
+        ssh_password = ""
+    else:
+        existing_auth = str((existing or {}).get("ssh_auth") or "password").strip().lower()
+        ssh_password_raw = data.get("ssh_password")
+        if ssh_password_raw in (None, ""):
+            ssh_password = str((existing or {}).get("ssh_password") or "") if existing_auth == "password" else ""
+        else:
+            ssh_password = str(ssh_password_raw)
     ssh_port = int(data.get("ssh_port") or (existing or {}).get("ssh_port") or 22)
     container = str(data.get("container") or (existing or {}).get("container") or "amnezia-awg2").strip()
     client_endpoint_host = str(data.get("client_endpoint_host") or "").strip() or None
@@ -143,8 +209,8 @@ def _validate_server_payload(data: dict[str, Any], existing: dict[str, Any] | No
         raise AppError("Valid SSH host is required")
     if not ssh_user:
         raise AppError("SSH user is required")
-    if not ssh_password and not (existing and existing.get("ssh_password")):
-        raise AppError("SSH password is required")
+    if ssh_auth == "password" and not ssh_password:
+        raise AppError("SSH password is required for password authentication")
     if not (1 <= ssh_port <= 65535):
         raise AppError("SSH port must be 1-65535")
     if not CONTAINER_RE.match(container):
@@ -166,6 +232,7 @@ def _validate_server_payload(data: dict[str, Any], existing: dict[str, Any] | No
         "ssh_host": ssh_host,
         "ssh_port": ssh_port,
         "ssh_user": ssh_user,
+        "ssh_auth": ssh_auth,
         "ssh_password": ssh_password,
         "container": container,
         "client_endpoint_host": client_endpoint_host,
@@ -182,7 +249,8 @@ def _validate_server_payload(data: dict[str, Any], existing: dict[str, Any] | No
 def _server_public(row: dict[str, Any]) -> dict[str, Any]:
     d = dict(row)
     d.pop("ssh_password", None)
-    d["has_password"] = bool(row.get("ssh_password"))
+    d["ssh_auth"] = row.get("ssh_auth") or "password"
+    d["has_password"] = bool(row.get("ssh_password")) and d["ssh_auth"] == "password"
     d.setdefault("xray_container", "amnezia-xray")
     d.setdefault("xray_client_endpoint_host", None)
     d.setdefault("xray_client_endpoint_port", None)

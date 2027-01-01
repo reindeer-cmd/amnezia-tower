@@ -30,6 +30,11 @@ services:
     volumes:
       - vpn-dashboard-data:/data
       - ./clients.json:/app/clients.json:ro
+      # Local system SSH keys for servers configured with "Local SSH key" auth.
+      # Override SSH_KEY_DIR to mount a different key directory (read-only).
+      - ${SSH_KEY_DIR:-${HOME}/.ssh}:/root/.ssh:ro
+      # Optional ssh-agent socket forwarding (ignored if SSH_AUTH_SOCK is unset).
+      - ${SSH_AUTH_SOCK:-/dev/null}:/run/ssh-agent.sock
     environment:
       AWG_CONTAINERS: ${AWG_CONTAINERS:-amnezia-awg2}
       DASHBOARD_DB_BACKEND: ${DASHBOARD_DB_BACKEND:-sqlite}
@@ -41,6 +46,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-amnezia}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-amnezia}
       CLIENTS_FILE: /app/clients.json
+      SSH_AGENT_SOCKET: /run/ssh-agent.sock
       SERVER_NAME: ${SERVER_NAME:-Amnezia VPN}
       DASHBOARD_HOST: 0.0.0.0
       DASHBOARD_PORT: 8080

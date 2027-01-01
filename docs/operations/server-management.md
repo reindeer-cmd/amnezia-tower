@@ -9,7 +9,12 @@ shows only the add-server section.
 Required fields:
 
 - Name
-- SSH host, port (default 22), user (usually `root`), password
+- SSH host, port (default 22), user (usually `root`)
+- SSH authentication mode (`ssh_auth`):
+  - `password` (default) — requires `ssh_password` for a new server (leave
+    empty on edit to keep the current password).
+  - `key` — uses the local system SSH keys and an optional forwarded SSH agent;
+    no password is required or stored (`ssh_password` is cleared).
 - AWG container name (default `amnezia-awg2`)
 - Xray container name (default `amnezia-xray`)
 - Client endpoint overrides (optional host/port for generated configs, useful
@@ -19,9 +24,14 @@ Required fields:
 Saving (`POST /api/servers`) runs as a background `create-server` job locked to
 `server:new`: it tests SSH connectivity, stores the server, and probes it. The
 API returns `202 {"job": ...}` and the UI waits for the job result. Editing a
-server runs as a background job and locks the `server:<id>` target. The SSH
-password is kept in the local SQLite DB via the ORM and never returned by the
-API.
+server runs as a background job and locks the `server:<id>` target. Password
+auth stores the SSH password in the configured DB via the ORM and never returns
+it from the API (`has_password` is exposed without the secret). Key auth uses
+`~/.ssh` inside the panel container (Docker Compose mounts the host key
+directory read-only) plus a forwarded `ssh-agent` socket when available;
+passphrase-protected keys require the agent. Switching auth modes clears or
+requires a new password accordingly. The server API exposes `ssh_auth` and
+`has_password`.
 
 ## Probe and server workspace
 

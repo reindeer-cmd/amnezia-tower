@@ -28,6 +28,8 @@ Schema creation and upgrades are owned by **Alembic**:
   in-app runner.
 - `backend/migrations/versions/363a02a2d3c0_initial_schema.py` — initial schema
   (all tower tables, indexes, unique constraints)
+- `backend/migrations/versions/8f3c1b2d4e5a_add_server_ssh_auth.py` — adds
+  `servers.ssh_auth` (`password` default or `key`) for local SSH-key auth
 - `backend/infrastructure/migrations.py` — startup runner used by the app
 
 On startup `orm.initialize_database()` calls `migrations.run_migrations()` to
@@ -57,7 +59,7 @@ starting workers.
 | Key | Value |
 |---|---|
 | `app_id` | `amnezia-tower` |
-| `schema_version` | current integer schema version (`3` at time of writing) |
+| `schema_version` | current integer schema version (`4` at time of writing) |
 
 - `initialize_database()` sets `app_id = amnezia-tower` and ensures
   `schema_version` is at least the running panel's `TOWER_SCHEMA_VERSION`
@@ -67,7 +69,8 @@ starting workers.
 - A database with a different `app_id` is rejected.
 - `alembic_version` tracks applied Alembic revisions independently of the
   compatibility marker `tower_meta.schema_version`.
-- Current schema version 3 includes the `job_locks` table.
+- Current schema version 4 adds `servers.ssh_auth` (following version 3's
+  `job_locks` table).
 
 ## ORM models
 
@@ -89,7 +92,8 @@ SQLModel table classes in `orm.py` mirror the tables below:
 
 ### Server management
 
-- `servers` — SSH connection fields (password stored locally only), AWG/Xray
+- `servers` — SSH connection fields (`ssh_auth` = `password` or `key`; password
+  stored locally only, cleared for key auth), AWG/Xray
   container names, client endpoint overrides, DNS, probe status/detected port/
   public key/subnet, tracker status (`tracker_reachable`, `last_seen`,
   `tracker_error`), timestamps.

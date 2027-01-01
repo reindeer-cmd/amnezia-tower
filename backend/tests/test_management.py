@@ -5,7 +5,11 @@ import base64
 import json
 import struct
 import zlib
+from types import SimpleNamespace
 
+import pytest
+
+from backend.domain.errors import AppError
 from backend.infrastructure import awg, cloudflare, core, xray
 
 
@@ -15,6 +19,77 @@ def _decode_vpn_url(vpn_url: str) -> tuple[bytes, bytes, dict]:
     assert length > 0
     payload = json.loads(zlib.decompress(raw[4:]))
     return raw, raw[4:], payload
+
+
+def test_validate_server_payload_supports_local_key_auth() -> None:
+    base = {
+        "name": "Key Server",
+        "ssh_host": "203.0.113.10",
+        "ssh_port": 22,
+        "ssh_user": "root",
+    }
+    key_payload = core._validate_server_payload({**base, "ssh_auth": "key"})
+    assert key_payload["ssh_auth"] == "key"
+    assert key_payload["ssh_password"] == ""
+    assert core._server_public(key_payload)["ssh_auth"] == "key"
+    assert core._server_public(key_payload)["has_password"] is False
+
+    with pytest.raises(AppError, match="SSH password is required"):
+        core._validate_server_payload({**base, "ssh_auth": "password"})
+
+    existing_password = core._validate_server_payload({**base, "ssh_password": "secret"})
+    kept = core._validate_server_payload({**existing_password, "name": "Renamed"}, existing=existing_password)
+    assert kept["ssh_password"] == "secret"
+    switched = core._validate_server_payload({**existing_password, "ssh_auth": "key"}, existing=existing_password)
+    assert switched["ssh_auth"] == "key"
+    assert switched["ssh_password"] == ""
+
+
+def test_ssh_config_args_skips_foreign_owned_or_insecure_config(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    ssh_dir = tmp_path / ".ssh"
+    ssh_dir.mkdir()
+    config = ssh_dir / "config"
+    config.write_text("Host *\n", encoding="utf-8")
+    config.chmod(0o600)
+    assert core._ssh_config_args() == []
+
+    config.chmod(0o666)
+    assert core._ssh_config_args() == ["-F", "/dev/null"]
+
+    config.chmod(0o600)
+    monkeypatch.setattr(core.os, "geteuid", lambda: 123456)
+    assert core._ssh_config_args() == ["-F", "/dev/null"]
+
+
+def test_run_ssh_uses_password_or_local_key_auth(monkeypatch) -> None:
+    calls: list[tuple[list[str], dict, str]] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs["env"], kwargs["input"]))
+        return SimpleNamespace(returncode=0, stdout="OK\n", stderr="")
+
+    monkeypatch.setattr(core.subprocess, "run", fake_run)
+    monkeypatch.setattr(core, "_agent_socket", lambda: None)
+
+    password_server = {
+        "ssh_host": "203.0.113.10", "ssh_port": 22, "ssh_user": "root",
+        "ssh_auth": "password", "ssh_password": "secret",
+    }
+    assert core._run_ssh(password_server, "echo hi\n") == "OK\n"
+    cmd, env, script = calls[-1]
+    assert cmd[0] == "sshpass"
+    assert env["SSHPASS"] == "secret"
+    assert "-o" in cmd and script == "echo hi\n"
+
+    key_server = {**password_server, "ssh_auth": "key", "ssh_password": ""}
+    assert core._run_ssh(key_server, "echo key\n") == "OK\n"
+    cmd, env, _ = calls[-1]
+    assert cmd[0] == "ssh"
+    assert "sshpass" not in cmd
+    assert "BatchMode=yes" in cmd
+    assert "PreferredAuthentications=publickey" in cmd
+    assert "SSHPASS" not in env
 
 
 def test_parse_render_roundtrip() -> None:

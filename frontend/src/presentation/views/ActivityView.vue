@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useActivityStore } from "../../application/stores/activity";
 import { useServersStore } from "../../application/stores/servers";
+import { useUiStore } from "../../application/stores/ui";
 import { RANGES, REFRESH_OPTIONS } from "../../domain/constants";
 import { formatBytes, formatNumber, fullDate, initials, relTime } from "../../domain/format";
 import AppIcon from "../components/AppIcon.vue";
@@ -10,6 +11,12 @@ import Sparkline from "../components/Sparkline.vue";
 
 const activity = useActivityStore();
 const servers = useServersStore();
+const ui = useUiStore();
+const chartColors = computed(() =>
+  ui.theme === "light"
+    ? { online: "#047857", download: "#0369a1", upload: "#6d28d9" }
+    : { online: "#34d399", download: "#38bdf8", upload: "#a78bfa" },
+);
 const hasServers = computed(() => servers.servers.length > 0);
 const checkingServers = computed(() => servers.loading && !servers.servers.length && !servers.error);
 const data = computed(() => activity.data);
@@ -164,7 +171,7 @@ onBeforeUnmount(() => {
           <LineChart
             :timestamps="series.timestamps"
             :range-key="data.range.key"
-            :series="[{ name: 'Online peers', values: series.online, color: '#34d399', area: true }]"
+            :series="[{ name: 'Online peers', values: series.online, color: chartColors.online, area: true }]"
             aria-label="Online peers over time"
             integer
             :y-format="(v) => String(Math.round(v))"
@@ -183,8 +190,8 @@ onBeforeUnmount(() => {
             :timestamps="series.timestamps"
             :range-key="data.range.key"
             :series="[
-              { name: 'Download', values: series.download_rate, color: '#38bdf8', area: true },
-              { name: 'Upload', values: series.upload_rate, color: '#a78bfa', area: true },
+              { name: 'Download', values: series.download_rate, color: chartColors.download, area: true },
+              { name: 'Upload', values: series.upload_rate, color: chartColors.upload, area: true },
             ]"
             aria-label="Traffic throughput over time"
             binary

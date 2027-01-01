@@ -33,6 +33,8 @@ export interface Server {
   ssh_host: string;
   ssh_port: number;
   ssh_user: string;
+  ssh_auth?: "password" | "key";
+  has_password?: boolean;
   container: string;
   client_endpoint_host?: string | null;
   client_endpoint_port?: number | null;

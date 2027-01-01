@@ -36,6 +36,7 @@ class Server(SQLModel, table=True):
     ssh_host: str
     ssh_port: int = 22
     ssh_user: str
+    ssh_auth: str = "password"
     ssh_password: str = ""
     container: str = "amnezia-awg2"
     client_endpoint_host: str | None = None
@@ -351,6 +352,7 @@ def row_dict(obj: SQLModel | None) -> dict | None:
 # Idempotent column migrations for databases created by older versions.
 _COLUMN_MIGRATIONS: dict[str, dict[str, str]] = {
     "servers": {
+        "ssh_auth": "TEXT NOT NULL DEFAULT 'password'",
         "xray_container": "TEXT NOT NULL DEFAULT 'amnezia-xray'",
         "xray_client_endpoint_host": "TEXT",
         "xray_client_endpoint_port": "INTEGER",

@@ -106,6 +106,33 @@ def test_create_server_runs_as_job_and_releases_lock(client: TestClient, monkeyp
     assert not client.app.state.container.job_store().active_job("server", "new")
 
 
+def test_create_server_with_local_key_auth_needs_no_password(client: TestClient, monkeypatch) -> None:
+    captured: dict = {}
+
+    def fake_create(db_path, data):
+        captured.update(data)
+        return {
+            "server": {"id": 8, "name": data["name"], "ssh_auth": data["ssh_auth"]},
+            "probe": {"ok": True},
+        }
+
+    monkeypatch.setattr(app_server_use_cases.ops, "create_server", fake_create)
+    response = client.post(
+        "/api/servers",
+        json={
+            "name": "Key Server",
+            "ssh_host": "203.0.113.10",
+            "ssh_user": "root",
+            "ssh_auth": "key",
+        },
+    )
+    assert response.status_code == 202
+    done = wait_for_job(client, response.json()["job"]["id"])
+    assert done["status"] == "success", done
+    assert captured["ssh_auth"] == "key"
+    assert captured["ssh_password"] == ""
+
+
 def test_entity_locks_block_conflicts_and_show_locks(app, client: TestClient, monkeypatch) -> None:
     job_service = app.state.container.job_service()
     release = threading.Event()
@@ -256,7 +283,7 @@ def test_database_export_and_import_job(client: TestClient) -> None:
     assert export.status_code == 200
     assert export.headers["content-type"] == "application/octet-stream"
     assert "amnezia-tower-v" in export.headers["content-disposition"]
-    assert export.headers["x-tower-schema-version"] == "3"
+    assert export.headers["x-tower-schema-version"] == "4"
     data = export.content
 
     rejected = client.post("/api/db/import", content=b"not sqlite")
@@ -272,11 +299,11 @@ def test_database_export_and_import_job(client: TestClient) -> None:
     job = imported.json()["job"]
     done = wait_for_job(client, job["id"], timeout=10)
     assert done["status"] == "success", done
-    assert done["result"]["schema_version"] == 3
+    assert done["result"]["schema_version"] == 4
 
     info = client.get("/api/db").json()["database"]
     assert info["app_id"] == "amnezia-tower"
-    assert info["schema_version"] == 3
+    assert info["schema_version"] == 4
 
 
 def test_logging_writes_console_and_file_with_env_path(tmp_path: Path, monkeypatch) -> None:

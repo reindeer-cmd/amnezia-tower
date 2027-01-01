@@ -29,10 +29,10 @@ Basic auth (`DASHBOARD_USER`/`DASHBOARD_PASSWORD`).
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/servers` | Public server list (no SSH password) |
-| POST | `/api/servers` | Create server (`ServerCreate`); **202 job** `create-server` (tests SSH, stores, probes; result `{server, probe}`) |
+| GET | `/api/servers` | Public server list (no SSH password; includes `ssh_auth` and `has_password`) |
+| POST | `/api/servers` | Create server (`ServerCreate`); **202 job** `create-server` (tests SSH, stores, probes; result `{server, probe}`). `ssh_auth=password` requires `ssh_password`; `ssh_auth=key` uses local SSH keys with no password |
 | GET | `/api/servers/{id}` | Server detail + raw users/Xray/services |
-| PATCH | `/api/servers/{id}` | Update server (`ServerUpdate`); 202 job |
+| PATCH | `/api/servers/{id}` | Update server (`ServerUpdate`; `ssh_auth=key` clears stored password; switching to `password` requires a new password); 202 job |
 | DELETE | `/api/servers/{id}` | Remove server from tower DB; 202 job (remote untouched) |
 | POST | `/api/servers/{id}/probe` | Probe over SSH; 202 job |
 | POST | `/api/servers/{id}/install` | Install AWG (`ServerInstallRequest`: optional `port`, `subnet`); 202 job |

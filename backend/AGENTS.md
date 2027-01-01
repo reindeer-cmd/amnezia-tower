@@ -55,7 +55,8 @@
     compatibility `start_job()` used by adapters.
   - `activity.py`: activity DB helpers (ORM), AWG dump parsing, Docker API
     fallback, overview/Prometheus metrics.
-  - `core.py`: SSH helpers (`_run_ssh`, `_header`, `_sh_quote`), validation,
+  - `core.py`: SSH helpers (`_run_ssh` with password/sshpass or local
+    SSH-key/agent auth, `_header`, `_sh_quote`), validation,
     QR/`vpn://` encoding, service config helpers (ORM). Do not lower
     `TOWER_SCHEMA_VERSION`; add Alembic migrations under
     `backend/migrations/versions/` for schema changes.

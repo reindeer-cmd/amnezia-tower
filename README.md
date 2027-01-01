@@ -19,9 +19,12 @@ Start with the living documentation and knowledge base:
   `DASHBOARD_DB_BACKEND`), Alembic schema migrations, dependency-injector
   application container, uvicorn server, and OpenAPI docs.
 - **Vue 3 frontend**: TypeScript + Vite + Pinia + Vue Router, clean layered
-  structure, light/dark theme, minimal inline icons, aligned database/history
-  cards, ephemeral fast service logs and guarded Cloudflare/Telegram actions.
-- **Servers over SSH**: add/probe/edit/delete/provision servers, manage Docker
+  structure, accessible high-contrast light/dark themes, minimal inline icons,
+  aligned database/history cards, ephemeral fast service logs and guarded
+  Cloudflare/Telegram actions.
+- **Servers over SSH**: add/probe/edit/delete/provision servers with password or
+  local SSH-key authentication (host `~/.ssh` mounted read-only and optional
+  ssh-agent forwarding, no stored password for key servers), manage Docker
   services and inspect service logs/configs.
 - **Server workspace**: Dashboard, Services, Users & Configs, and Settings tabs.
 - **AmneziaWG + Xray**: raw user CRUD, config/QR generation for native clients

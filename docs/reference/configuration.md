@@ -20,6 +20,8 @@ Set secrets through environment/compose overrides, never commit them. A local
 | `POSTGRES_USER` | `amnezia` | PostgreSQL user |
 | `POSTGRES_PASSWORD` | `amnezia` | PostgreSQL password (set via `.env`/env; never commit real values) |
 | `POSTGRES_HOST_PORT` | `5433` | Host port published by Compose for PostgreSQL on `127.0.0.1` (compose interpolation only) |
+| `SSH_KEY_DIR` | `${HOME}/.ssh` | Host key directory mounted read-only at `/root/.ssh` in the tower container for **Local SSH key** auth (Compose interpolation only) |
+| `SSH_AUTH_SOCK` | unset | Host ssh-agent socket forwarded to `/run/ssh-agent.sock` by Compose (optional; passphrase-protected keys) |
 | `AWG_CONTAINERS` | `amnezia-awg2` | Comma-separated AWG container names for local/Docker monitoring fallback |
 | `AWG_DUMP_COMMAND` | unset | Optional local shell command printing `awg show all dump` |
 | `AWG_CLIENTS_COMMAND` | unset | Optional command printing Amnezia `clientsTable` JSON |
@@ -86,7 +88,10 @@ Optional manual peer aliases (highest priority over server `clientsTable`):
 Per-server settings are stored in the configured database (SQLite or
 PostgreSQL) and edited via the server modal:
 
-- SSH host/port/user/password
+- SSH host/port/user
+- SSH authentication mode: `password` (default; password stored locally) or
+  `key` (local system `~/.ssh` keys + optional forwarded ssh-agent, no stored
+  password)
 - AWG container (default `amnezia-awg2`)
 - Xray container (default `amnezia-xray`)
 - Client endpoint override host/port (AWG and Xray separately) — used in

@@ -31,7 +31,7 @@ backend/
 ├── domain/          # pure contracts
 │   ├── models.py    # Pydantic request/action/response models
 │   ├── errors.py    # AppError
-│   └── constants.py # TOWER_APP_ID, TOWER_SCHEMA_VERSION (=3)
+│   └── constants.py # TOWER_APP_ID, TOWER_SCHEMA_VERSION (=4)
 ├── migrations/      # Alembic env.py, template, versioned migration files
 ├── infrastructure/  # adapters
 │   ├── orm.py       # SQLModel tables, SQLite/PostgreSQL engines/sessions
@@ -107,7 +107,13 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router, built into the git-ignored
 UI behavior:
 
 - Light/dark theme toggle persisted in `localStorage`; minimal inline SVG icons
-  via `AppIcon`; responsive sidebar/workspace layouts.
+  via `AppIcon`; responsive sidebar/workspace layouts. The light theme uses
+  darker accessible accent/status colors and explicit hover/active states so
+  selected navigation, buttons, badges and charts keep readable contrast
+  (including on hover).
+- Add/edit server form supports password or **Local SSH key (no password)**
+  authentication; key mode uses the container's mounted `~/.ssh`/agent and does
+  not store a password.
 - Overview (`/activity`) only polls and renders activity data when at least one
   server exists. With no servers configured it shows an add-server empty state
   (and stops/resets activity polling) instead of the overview/collector error.

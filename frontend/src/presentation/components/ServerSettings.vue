@@ -143,6 +143,7 @@ async function testWorker() {
       </header>
       <div class="summary-grid">
         <div><span class="k">SSH</span><b class="mono">{{ server.ssh_user }}@{{ server.ssh_host }}:{{ server.ssh_port }}</b></div>
+        <div><span class="k">SSH authentication</span><b>{{ server.ssh_auth === "key" ? "Local SSH key" : "Password" }}</b></div>
         <div><span class="k">AWG container</span><b class="mono">{{ server.container || "—" }}</b></div>
         <div><span class="k">Xray container</span><b class="mono">{{ server.xray_container || "amnezia-xray" }}</b></div>
         <div><span class="k">AWG endpoint override</span><b class="mono">{{ server.client_endpoint_host || "—" }}{{ server.client_endpoint_port ? ":" + server.client_endpoint_port : "" }}</b></div>

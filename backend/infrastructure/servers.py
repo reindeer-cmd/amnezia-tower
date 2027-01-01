@@ -43,7 +43,8 @@ def create_server(db_path: str, data: dict[str, Any]) -> dict[str, Any]:
     with orm.session_scope(db_path) as session:
         row = orm.Server(
             name=payload["name"], ssh_host=payload["ssh_host"], ssh_port=payload["ssh_port"],
-            ssh_user=payload["ssh_user"], ssh_password=payload["ssh_password"],
+            ssh_user=payload["ssh_user"], ssh_auth=payload["ssh_auth"],
+            ssh_password=payload["ssh_password"],
             container=payload["container"], client_endpoint_host=payload["client_endpoint_host"],
             client_endpoint_port=payload["client_endpoint_port"], client_dns=payload["client_dns"],
             xray_container=payload["xray_container"],
@@ -65,8 +66,6 @@ def create_server(db_path: str, data: dict[str, Any]) -> dict[str, Any]:
 def update_server(db_path: str, server_id: int, data: dict[str, Any]) -> dict[str, Any]:
     existing = get_server(db_path, server_id)
     payload = _validate_server_payload({**existing, **data}, existing=existing)
-    if data.get("ssh_password") in (None, ""):
-        payload["ssh_password"] = existing["ssh_password"]
     _run_ssh(payload, 'echo OK\n', timeout=15)
     now = int(time.time())
     with orm.session_scope(db_path) as session:
@@ -77,6 +76,7 @@ def update_server(db_path: str, server_id: int, data: dict[str, Any]) -> dict[st
         row.ssh_host = payload["ssh_host"]
         row.ssh_port = payload["ssh_port"]
         row.ssh_user = payload["ssh_user"]
+        row.ssh_auth = payload["ssh_auth"]
         row.ssh_password = payload["ssh_password"]
         row.container = payload["container"]
         row.client_endpoint_host = payload["client_endpoint_host"]

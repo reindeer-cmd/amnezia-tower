@@ -103,6 +103,10 @@ make start              # or make start-postgres
   `POSTGRES_DB`/`POSTGRES_USER`/`POSTGRES_PASSWORD` (see `.env.example`)
 - Log files: `/data/logs/amnezia-tower.log` by default (`LOG_DIR`/`LOG_FILE`)
 - `clients.json` is mounted read-only at `/app/clients.json`
+- Host SSH keys (`${HOME}/.ssh`, overridable with `SSH_KEY_DIR`) are mounted
+  read-only at `/root/.ssh` for **Local SSH key** server authentication; a host
+  `SSH_AUTH_SOCK` agent socket (when set) is forwarded to
+  `/run/ssh-agent.sock`
 - Migration files: `alembic.ini` + `backend/migrations/versions/`; applied
   automatically at startup for the active backend (see
   [database architecture](../architecture/database.md))
@@ -242,7 +246,7 @@ make start              # or make start-postgres / make rebuild
 ```
 
 On startup the backend runs Alembic migrations for the active backend to head
-(current schema version `3`), ensures tower metadata, marks stale background jobs
+(current schema version `4`), ensures tower metadata, marks stale background jobs
 as failed, and clears stale locks. Database schema versions are never lowered;
 importing a database older than the running panel is rejected (see
 [database backup and migration](database-backup.md)).

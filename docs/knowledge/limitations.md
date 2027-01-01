@@ -51,6 +51,23 @@
 - Deleting a server from the tower does not uninstall remote containers,
   services, or the `/opt/amnezia-tower` enforcer files.
 
+## SSH authentication
+
+- **Local SSH key** auth runs SSH non-interactively inside the panel container
+  using the host `~/.ssh` directory mounted read-only by Docker Compose (or
+  `SSH_KEY_DIR`). Passphrase-protected keys require an active `ssh-agent` with
+  the key loaded and `SSH_AUTH_SOCK` forwarded; the panel cannot prompt for a
+  passphrase.
+- Only default system/agent keys are tried (OpenSSH default identities); keys
+  outside the mounted directory or not loaded in the agent are unavailable.
+  The host `~/.ssh/config` is used in local development when owned by the
+  running user and not group/world-writable; inside Docker the host-owned
+  read-only config is safely ignored (`-F /dev/null`) instead of failing with
+  `Bad owner or permissions`.
+- Password auth and key auth can be switched per server in the edit modal;
+  switching to key auth clears the stored password, switching back requires a
+  new password. Key authentication does not store any password in the DB.
+
 ## Network/path issues
 
 - Some client network paths limit UDP flows to ~6 packets, breaking direct
@@ -65,7 +82,7 @@
   `DASHBOARD_DB_BACKEND=postgres`. Both backends share the same SQLModel schema
   and Alembic migrations (`backend/migrations/versions/`).
 - Import rejects foreign SQLite files and tower DBs with schema version lower
-  than the running panel (currently schema `3`). A newer-version DB is accepted
+  than the running panel (currently schema `4`). A newer-version DB is accepted
   and its version is preserved; very new unknown tables/features may not be
   understood by older code. On PostgreSQL import only tables/columns known to
   the current SQLModel metadata are copied.

@@ -77,6 +77,7 @@ class ServerCreate(StrictModel):
     ssh_host: str
     ssh_port: int = Field(default=22, ge=1, le=65535)
     ssh_user: str
+    ssh_auth: Literal["password", "key"] = "password"
     ssh_password: str = ""
     container: str = "amnezia-awg2"
     client_endpoint_host: str | None = None
@@ -92,6 +93,7 @@ class ServerUpdate(StrictModel):
     ssh_host: str | None = None
     ssh_port: int | None = Field(default=None, ge=1, le=65535)
     ssh_user: str | None = None
+    ssh_auth: Literal["password", "key"] | None = None
     ssh_password: str | None = None
     container: str | None = None
     client_endpoint_host: str | None = None

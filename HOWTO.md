@@ -124,9 +124,15 @@ inactive backend is left untouched.
 
 1. Open `http://127.0.0.1:8080`.
 2. Go to **Servers** and click **Add server**.
-3. Enter the SSH host, port, user, password/key details and the remote container
-   names (defaults: `amnezia-awg2` for AmneziaWG, `amnezia-xray` for Xray).
-4. Save; the tower probes the server in a background job.
+3. Enter the SSH host, port, user and choose **SSH authentication**:
+   - **Password** — enter the SSH password (stored locally in the tower database
+     and never returned by the API).
+   - **Local SSH key (no password)** — uses the local system keys from
+     `~/.ssh` (mounted read-only into the tower container) and a forwarded SSH
+     agent when available. No password is required or stored.
+4. Enter the remote container names (defaults: `amnezia-awg2` for AmneziaWG,
+   `amnezia-xray` for Xray) and save; the tower probes the server in a
+   background job.
 5. Use the server workspace tabs:
    - **Dashboard** — status, KPIs and collected history
    - **Services** — install/configure AmneziaWG, Xray, DNS, Telegram proxies,
@@ -139,6 +145,33 @@ inactive backend is left untouched.
 
 The panel binds to `127.0.0.1` by default. Set `DASHBOARD_PASSWORD` (and
 optionally `DASHBOARD_USER`) in `.env` to enable HTTP Basic auth.
+
+### Local SSH key authentication
+
+Servers that already accept a key (and have no SSH password) can use **Local
+SSH key** auth instead of a password:
+
+- **Docker (default):** `docker-compose.yml` bind-mounts your host
+  `${HOME}/.ssh` directory read-only at `/root/.ssh` inside the tower
+  container. To use a different key directory, set `SSH_KEY_DIR` in `.env` or
+  your environment before starting, e.g. `SSH_KEY_DIR=/home/you/tower-keys`.
+  If `SSH_AUTH_SOCK` is set on the host, the agent socket is forwarded to the
+  container as well, so passphrase-protected keys loaded in `ssh-agent`
+  (`ssh-add ~/.ssh/id_ed25519`) work without prompting.
+- **Local development:** `poetry run python -m backend.main` uses the current
+  user's `~/.ssh` and `SSH_AUTH_SOCK` directly.
+- The server must have the matching public key in
+  `~/.ssh/authorized_keys` (usually `root`). The panel runs SSH non-interactively;
+  it cannot prompt for a key passphrase — use an unencrypted key or add the key
+  to your running SSH agent. Default OpenSSH key names (`id_ed25519`, `id_rsa`,
+  `id_ecdsa`, ...) are tried automatically; the host `~/.ssh/config` is ignored
+  inside the container to avoid read-only host ownership permission errors.
+- In **Add server** or **Edit server**, pick **Local SSH key (no password)**.
+  Switching an existing server to key auth clears its stored password; switching
+  back to password auth requires entering a new password.
+- If authentication fails, verify the key works from a host shell
+  (`ssh -i ~/.ssh/id_ed25519 root@203.0.113.10`) and that the key directory is
+  mounted (`docker exec amnezia-vpn-dashboard ls -la /root/.ssh`).
 
 ### 3.4 Live reload (dev watch mode)
 
@@ -463,6 +496,17 @@ Use `make ...` commands or prefix raw commands:
 ```bash
 DOCKER_CONTEXT=default docker compose ps
 ```
+
+### SSH key authentication fails
+
+- Choose **Local SSH key** in the server modal; no password is needed.
+- In Docker, confirm the host key directory is mounted read-only:
+  `docker exec amnezia-vpn-dashboard ls -la /root/.ssh`. Override the host path
+  with `SSH_KEY_DIR=/path/to/keys` in `.env` if your keys are elsewhere.
+- Passphrase-protected keys need a running agent:
+  `eval "$(ssh-agent -s)" && ssh-add ~/.ssh/id_ed25519` before `make start`.
+- Verify the server accepts the key from the host:
+  `ssh -i ~/.ssh/id_ed25519 root@203.0.113.10`.
 
 ### Empty UI / old code after edits
 

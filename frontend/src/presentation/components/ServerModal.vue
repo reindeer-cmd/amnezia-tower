@@ -15,6 +15,7 @@ const form = reactive({
   ssh_host: "",
   ssh_port: 22,
   ssh_user: "root",
+  ssh_auth: "password" as "password" | "key",
   ssh_password: "",
   container: "amnezia-awg2",
   client_endpoint_host: "",
@@ -41,6 +42,7 @@ watch(
     form.ssh_host = s?.ssh_host || "";
     form.ssh_port = s?.ssh_port || 22;
     form.ssh_user = s?.ssh_user || "root";
+    form.ssh_auth = s?.ssh_auth === "key" || (s && s.ssh_auth === undefined && s.has_password === false) ? "key" : "password";
     form.ssh_password = "";
     form.container = s?.container || "amnezia-awg2";
     form.client_endpoint_host = s?.client_endpoint_host || "";
@@ -59,8 +61,11 @@ watch(
 
 async function submit() {
   const editing = servers.editingServer;
-  if (!editing && !form.ssh_password) {
-    servers.formError = "SSH password is required for a new server";
+  const editingAuth = editing ? (editing.ssh_auth || (editing.has_password === false ? "key" : "password")) : null;
+  if (form.ssh_auth === "password" && !form.ssh_password && editingAuth !== "password") {
+    servers.formError = editing
+      ? "Enter an SSH password to switch this server back to password authentication"
+      : "SSH password is required when using password authentication";
     return;
   }
   const payload: Record<string, any> = {
@@ -68,6 +73,7 @@ async function submit() {
     ssh_host: form.ssh_host.trim(),
     ssh_port: Number(form.ssh_port) || 22,
     ssh_user: form.ssh_user.trim(),
+    ssh_auth: form.ssh_auth,
     container: form.container.trim() || "amnezia-awg2",
     client_endpoint_host: form.client_endpoint_host.trim(),
     client_endpoint_port: form.client_endpoint_port ? Number(form.client_endpoint_port) : null,
@@ -76,7 +82,7 @@ async function submit() {
     xray_client_endpoint_port: form.xray_client_endpoint_port ? Number(form.xray_client_endpoint_port) : null,
     client_dns: form.client_dns.trim(),
   };
-  if (form.ssh_password) payload.ssh_password = form.ssh_password;
+  if (form.ssh_auth === "password" && form.ssh_password) payload.ssh_password = form.ssh_password;
   const selected = Object.entries(provision)
     .filter(([, checked]) => checked)
     .map(([svc]) => svc);
@@ -97,7 +103,20 @@ async function submit() {
       <label>SSH host / IP<input v-model="form.ssh_host" required placeholder="203.0.113.10" /></label>
       <label>SSH port<input v-model.number="form.ssh_port" type="number" min="1" max="65535" /></label>
       <label>SSH user<input v-model="form.ssh_user" required placeholder="root" /></label>
-      <label>SSH password<input v-model="form.ssh_password" type="password" :placeholder="servers.editingServer ? 'Leave empty to keep current password' : 'SSH password'" autocomplete="new-password" /></label>
+      <div class="auth-field">
+        <span class="field-label">SSH authentication</span>
+        <div class="auth-options" role="radiogroup" aria-label="SSH authentication">
+          <label class="check-label"><input v-model="form.ssh_auth" type="radio" value="password" /> Password</label>
+          <label class="check-label"><input v-model="form.ssh_auth" type="radio" value="key" /> Local SSH key (no password)</label>
+        </div>
+      </div>
+      <label v-if="form.ssh_auth === 'password'">SSH password<input v-model="form.ssh_password" type="password" :placeholder="servers.editingServer && servers.editingServer.ssh_auth !== 'key' && servers.editingServer.has_password !== false ? 'Leave empty to keep current password' : 'SSH password'" autocomplete="new-password" /></label>
+      <p v-if="form.ssh_auth === 'key'" class="hint form-span">
+        Uses your local system <code>~/.ssh</code> keys (mounted read-only in Docker) and an SSH agent when available. No SSH password is stored for this server.
+      </p>
+      <p v-else-if="servers.editingServer && (servers.editingServer.ssh_auth === 'key' || servers.editingServer.has_password === false)" class="hint form-span">
+        Enter a new password to switch this server back to password authentication.
+      </p>
       <label>AWG container<input v-model="form.container" /></label>
       <label>AWG endpoint override host<input v-model="form.client_endpoint_host" placeholder="Optional (e.g. relay LAN IP)" /></label>
       <label>AWG endpoint override port<input v-model="form.client_endpoint_port" type="number" min="1" max="65535" placeholder="Optional" /></label>

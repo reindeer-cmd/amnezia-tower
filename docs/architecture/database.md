@@ -32,6 +32,9 @@ Schema creation and upgrades are owned by **Alembic**:
   `servers.ssh_auth` (`password` default or `key`) for local SSH-key auth
 - `backend/migrations/versions/a1b2c3d4e5f6_add_job_logs.py` — adds the
   `job_logs` table for persistent background-job history
+- `backend/migrations/versions/b3c4d5e6f7a8_bigint_usage_counters.py` — converts
+  resource/traffic byte counters and user data limits to PostgreSQL `BIGINT`
+  (64-bit) to prevent overflow on real servers
 - `backend/infrastructure/migrations.py` — startup runner used by the app
 
 On startup `orm.initialize_database()` calls `migrations.run_migrations()` to
@@ -61,7 +64,7 @@ starting workers.
 | Key | Value |
 |---|---|
 | `app_id` | `amnezia-tower` |
-| `schema_version` | current integer schema version (`5` at time of writing) |
+| `schema_version` | current integer schema version (`6` at time of writing) |
 
 - `initialize_database()` sets `app_id = amnezia-tower` and ensures
   `schema_version` is at least the running panel's `TOWER_SCHEMA_VERSION`
@@ -71,8 +74,9 @@ starting workers.
 - A database with a different `app_id` is rejected.
 - `alembic_version` tracks applied Alembic revisions independently of the
   compatibility marker `tower_meta.schema_version`.
-- Current schema version 5 adds `job_logs` for persisted per-job log history
-  (following version 4's `servers.ssh_auth` and version 3's `job_locks`).
+- Current schema version 6 widens resource/traffic byte counters and
+  `panel_users.data_limit_bytes` to `BIGINT` for PostgreSQL (following version
+  5's `job_logs`, version 4's `servers.ssh_auth` and version 3's `job_locks`).
 
 ## ORM models
 

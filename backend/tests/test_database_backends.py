@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from alembic.script import ScriptDirectory
 from pydantic import ValidationError
-from sqlalchemy import MetaData, Table, create_engine, inspect, select as sa_select
+from sqlalchemy import BigInteger, MetaData, Table, create_engine, inspect, select as sa_select
 from sqlmodel import Session, SQLModel, select
 
 from backend.domain import constants as tower_constants
@@ -174,6 +174,13 @@ def test_postgres_migrations_roundtrip_and_sequences() -> None:
         assert info["backend"] == "postgres"
         assert info["schema_version"] == tower_constants.TOWER_SCHEMA_VERSION
         assert info["compatible"] is True
+        history_cols = {
+            col["name"]: col["type"]
+            for col in inspect(orm.get_engine(db_url)).get_columns("server_history")
+        }
+        assert isinstance(history_cols["disk_total"], BigInteger)
+        assert isinstance(history_cols["mem_total"], BigInteger)
+        assert isinstance(history_cols["net_rx"], BigInteger)
 
         now = int(time.time())
         with orm.session_scope(db_url) as session:

@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from sqlalchemy import Index, Integer, UniqueConstraint, event, func, inspect, text
+from sqlalchemy import BigInteger, Index, Integer, UniqueConstraint, event, func, inspect, text
 from sqlalchemy import select as sa_select
 from sqlalchemy.engine import Engine
 from sqlmodel import Field, Session, SQLModel, create_engine, select
@@ -125,7 +125,7 @@ class PanelUser(SQLModel, table=True):
     note: str = ""
     enabled: int = 1
     expires_at: int | None = None
-    data_limit_bytes: int = 0
+    data_limit_bytes: int = Field(default=0, sa_type=BigInteger)
     speed_limit_kbps: int = 0
     created_at: int
     updated_at: int
@@ -176,18 +176,18 @@ class ServerHistory(SQLModel, table=True):
     load5: float | None = None
     load15: float | None = None
     cpu_count: int | None = None
-    mem_total: int | None = None
-    mem_used: int | None = None
-    disk_total: int | None = None
-    disk_used: int | None = None
-    net_rx: int | None = None
-    net_tx: int | None = None
+    mem_total: int | None = Field(default=None, sa_type=BigInteger)
+    mem_used: int | None = Field(default=None, sa_type=BigInteger)
+    disk_total: int | None = Field(default=None, sa_type=BigInteger)
+    disk_used: int | None = Field(default=None, sa_type=BigInteger)
+    net_rx: int | None = Field(default=None, sa_type=BigInteger)
+    net_tx: int | None = Field(default=None, sa_type=BigInteger)
     docker_running: int = 0
     docker_total: int = 0
     awg_peers: int = 0
     awg_online: int = 0
-    awg_rx: int = 0
-    awg_tx: int = 0
+    awg_rx: int = Field(default=0, sa_type=BigInteger)
+    awg_tx: int = Field(default=0, sa_type=BigInteger)
     xray_clients: int = 0
     services_json: str = "{}"
     enforcer_json: str = "{}"
@@ -205,8 +205,8 @@ class Peer(SQLModel, table=True):
     last_seen: int
     last_handshake: int = 0
     last_active: int = 0
-    last_rx: int = 0
-    last_tx: int = 0
+    last_rx: int = Field(default=0, sa_type=BigInteger)
+    last_tx: int = Field(default=0, sa_type=BigInteger)
     online: int = 0
     alias: str | None = None
     name_source: str | None = None
@@ -223,13 +223,13 @@ class Sample(SQLModel, table=True):
     public_key: str = Field(primary_key=True)
     container: str | None = None
     interface: str | None = None
-    rx: int = 0
-    tx: int = 0
+    rx: int = Field(default=0, sa_type=BigInteger)
+    tx: int = Field(default=0, sa_type=BigInteger)
     handshake: int = 0
     online: int = 0
     endpoint: str | None = None
-    rx_delta: int = 0
-    tx_delta: int = 0
+    rx_delta: int = Field(default=0, sa_type=BigInteger)
+    tx_delta: int = Field(default=0, sa_type=BigInteger)
     dt: int = 0
 
 
@@ -242,10 +242,10 @@ class Snapshot(SQLModel, table=True):
     active_24h: int = 0
     active_30d: int = 0
     total_peers: int = 0
-    rx_total: int = 0
-    tx_total: int = 0
-    rx_delta: int = 0
-    tx_delta: int = 0
+    rx_total: int = Field(default=0, sa_type=BigInteger)
+    tx_total: int = Field(default=0, sa_type=BigInteger)
+    rx_delta: int = Field(default=0, sa_type=BigInteger)
+    tx_delta: int = Field(default=0, sa_type=BigInteger)
     dt: int = 0
     status: int = 1
     error: str | None = None

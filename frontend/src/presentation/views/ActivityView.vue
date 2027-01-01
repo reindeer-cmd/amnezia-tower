@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useActivityStore } from "../../application/stores/activity";
 import { useServersStore } from "../../application/stores/servers";
 import { useUiStore } from "../../application/stores/ui";
-import { RANGES, REFRESH_OPTIONS } from "../../domain/constants";
-import { formatBytes, formatNumber, fullDate, initials, relTime } from "../../domain/format";
+import { RANGES, REFRESH_OPTIONS, SERVICE_LABELS } from "../../domain/constants";
+import { fmtUptime, formatBytes, formatNumber, fullDate, initials, relTime } from "../../domain/format";
 import AppIcon from "../components/AppIcon.vue";
 import LineChart from "../components/LineChart.vue";
 import Sparkline from "../components/Sparkline.vue";
@@ -12,6 +13,102 @@ import Sparkline from "../components/Sparkline.vue";
 const activity = useActivityStore();
 const servers = useServersStore();
 const ui = useUiStore();
+const router = useRouter();
+const overviewTab = ref<"activity" | "servers">("activity");
+const SERVICE_ORDER = ["awg", "xray", "cloudflare", "dns", "telegram_mt", "telegram_web"];
+const serverCards = computed(() =>
+  servers.servers.map((s) => ({
+    server: s,
+    latest: activity.serverHistories[s.id]?.latest || null,
+  })),
+);
+const fleetSummary = computed(() => {
+  let online = 0;
+  let awgPeers = 0;
+  let awgOnline = 0;
+  let xrayClients = 0;
+  let vpnDown = 0;
+  let vpnUp = 0;
+  let servicesOn = 0;
+  let servicesTotal = 0;
+  for (const card of serverCards.value) {
+    const latest: any = card.latest;
+    if (!latest) {
+      if (card.server.tracker_reachable || card.server.last_status === "ok") online += 1;
+      continue;
+    }
+    if (latest.reachable) online += 1;
+    awgPeers += Number(latest.awg_peers || 0);
+    awgOnline += Number(latest.awg_online || 0);
+    xrayClients += Number(latest.xray_clients || 0);
+    vpnDown += Number(latest.awg_tx || 0);
+    vpnUp += Number(latest.awg_rx || 0);
+    const svcs = Object.values(latest.services || {});
+    servicesTotal += svcs.length;
+    servicesOn += svcs.filter((svc: any) => svc?.running).length;
+  }
+  return {
+    online,
+    total: serverCards.value.length,
+    awgPeers,
+    awgOnline,
+    xrayClients,
+    vpnDown,
+    vpnUp,
+    servicesOn,
+    servicesTotal,
+  };
+});
+
+function cardReachable(card: { server: any; latest: any }): boolean {
+  if (card.latest && card.latest.reachable !== undefined) return !!card.latest.reachable;
+  return !!(card.server.tracker_reachable || card.server.last_status === "ok");
+}
+function cardStatusLabel(card: { server: any; latest: any }): string {
+  if (card.latest) return card.latest.reachable ? "Reachable" : "Unreachable";
+  if (card.server.tracker_reachable || card.server.last_status === "ok") return "Reachable";
+  return card.server.last_status === "error" ? "Probe error" : "No data";
+}
+function pctValue(used: any, total: any): number {
+  const u = Number(used);
+  const t = Number(total);
+  if (!Number.isFinite(u) || !Number.isFinite(t) || t <= 0) return 0;
+  return Math.max(0, Math.min(100, (u / t) * 100));
+}
+function meterClass(value: number | null): string {
+  if (value == null) return "";
+  if (value >= 90) return "is-hot";
+  if (value >= 75) return "is-warn";
+  return "";
+}
+function cpuPercent(latest: any): number | null {
+  if (latest?.load1 == null || !latest?.cpu_count) return null;
+  return Math.max(0, Math.min(100, (Number(latest.load1) / Number(latest.cpu_count)) * 100));
+}
+function containerClass(latest: any): string {
+  if (!latest?.docker_total) return "offline";
+  return latest.docker_running === latest.docker_total ? "online" : "warn";
+}
+function serviceEntries(latest: any) {
+  const map = latest?.services || {};
+  return SERVICE_ORDER.filter((id) => map[id]).map((id) => ({
+    id,
+    label: map[id]?.label || SERVICE_LABELS[id] || id,
+    ...map[id],
+  }));
+}
+function serviceClass(svc: any): string {
+  if (!svc) return "off";
+  if (svc.running) return "on";
+  if (svc.exists) return "warn";
+  return "off";
+}
+function openServer(id: number) {
+  void router.push(`/servers/${id}/dashboard`);
+}
+async function refreshOverview() {
+  await Promise.all([servers.load(), activity.load(true)]);
+}
 const chartColors = computed(() =>
   ui.theme === "light"
     ? { online: "#047857", download: "#0369a1", upload: "#6d28d9" }
@@ -46,6 +143,14 @@ watch(
     } else if (!servers.loading) {
       activity.reset();
     }
+  },
+  { immediate: true },
+);
+watch(
+  () => [servers.servers.map((s) => s.id).join(","), activity.range, activity.lastUpdated],
+  () => {
+    const ids = servers.servers.map((s) => s.id);
+    if (ids.length) void activity.loadServerHistories(ids);
   },
   { immediate: true },
 );
@@ -109,20 +214,163 @@ onBeforeUnmount(() => {
           <span class="status-dot"></span>
           <span>{{ server ? (statusOk ? "Live" : "Collector error") : "Connecting" }}</span>
         </span>
-        <button class="icon-btn" title="Refresh now" aria-label="Refresh now" :disabled="activity.loading" @click="activity.load(true)">
-          <AppIcon name="refresh" :size="18" :class="{ spin: activity.loading }" />
+        <button class="icon-btn" title="Refresh now" aria-label="Refresh now" :disabled="activity.loading || servers.loading" @click="refreshOverview">
+          <AppIcon name="refresh" :size="18" :class="{ spin: activity.loading || servers.loading }" />
         </button>
       </div>
     </div>
 
-    <div v-if="activity.error" class="banner" role="alert">
+    <div class="tabs overview-tabs" role="tablist" aria-label="Overview sections">
+      <button type="button" class="tab-btn" :class="{ 'is-active': overviewTab === 'activity' }" @click="overviewTab = 'activity'">
+        <AppIcon name="activity" :size="15" /> Activity
+      </button>
+      <button type="button" class="tab-btn" :class="{ 'is-active': overviewTab === 'servers' }" @click="overviewTab = 'servers'">
+        <AppIcon name="server" :size="15" /> Server health &amp; usage <span class="pill-count">{{ servers.servers.length }}</span>
+      </button>
+    </div>
+
+    <div v-if="overviewTab === 'activity' && activity.error" class="banner" role="alert">
       <AppIcon name="alert" :size="16" /> Failed to load dashboard data: {{ activity.error }}
     </div>
-    <div v-else-if="server && !statusOk && server.error" class="banner" role="alert">
+    <div v-else-if="overviewTab === 'activity' && server && !statusOk && server.error" class="banner" role="alert">
       <AppIcon name="alert" :size="16" /> Collector error — {{ server.error }}
     </div>
 
-    <template v-if="data && summary && series">
+    <template v-if="overviewTab === 'servers'">
+    <section class="sov-section" aria-label="Server health and usage">
+      <header class="card sov-section-head">
+        <div class="head-with-icon">
+          <span class="icon-tile"><AppIcon name="server" :size="18" /></span>
+          <div>
+            <h2>Server health &amp; usage</h2>
+            <p>Resource usage, users, traffic and service health across configured servers</p>
+          </div>
+        </div>
+        <div class="sov-summary">
+          <span class="sov-summary-pill">
+            <i class="sov-summary-dot" :class="fleetSummary.online === fleetSummary.total && fleetSummary.total ? 'on' : 'warn'"></i>
+            {{ fleetSummary.online }}/{{ fleetSummary.total }} reachable
+          </span>
+          <span class="sov-summary-pill">AWG <b>{{ fleetSummary.awgOnline }}/{{ fleetSummary.awgPeers }}</b> online</span>
+          <span class="sov-summary-pill">Xray <b>{{ formatNumber(fleetSummary.xrayClients) }}</b> clients</span>
+          <span class="sov-summary-pill">Services <b>{{ fleetSummary.servicesOn }}/{{ fleetSummary.servicesTotal }}</b></span>
+          <span class="sov-summary-pill">VPN ↓ <b>{{ formatBytes(fleetSummary.vpnDown) }}</b> ↑ <b>{{ formatBytes(fleetSummary.vpnUp) }}</b></span>
+        </div>
+      </header>
+      <div v-if="activity.serverHistoryError" class="hint">{{ activity.serverHistoryError }}</div>
+      <div class="sov-grid">
+        <article
+          v-for="card in serverCards"
+          :key="card.server.id"
+          class="card sov-card"
+          :class="{ 'is-offline': !cardReachable(card) }"
+        >
+          <header class="sov-card-head">
+            <div class="sov-card-title">
+              <span class="icon-tile"><AppIcon name="server" :size="17" /></span>
+              <div>
+                <b>{{ card.server.name }}</b>
+                <small class="mono">{{ card.server.ssh_user }}@{{ card.server.ssh_host }}:{{ card.server.ssh_port }}</small>
+              </div>
+            </div>
+            <div class="sov-card-badges">
+              <span class="badge" :class="cardReachable(card) ? 'online' : 'offline'">{{ cardStatusLabel(card) }}</span>
+              <span v-if="card.latest" class="badge" :class="containerClass(card.latest)">{{ card.latest.docker_running }}/{{ card.latest.docker_total }} containers</span>
+            </div>
+          </header>
+
+          <template v-if="card.latest">
+            <div v-if="card.latest.error" class="server-error"><AppIcon name="alert" :size="14" /> {{ card.latest.error }}</div>
+            <div class="sov-meta">
+              <span><AppIcon name="server" :size="12" /> {{ card.latest.hostname || "—" }}</span>
+              <span>{{ card.latest.os_name || "—" }}</span>
+              <span><AppIcon name="clock" :size="12" /> up {{ fmtUptime(card.latest.uptime_s) }}</span>
+              <span v-if="card.latest.latency_ms != null">{{ Math.round(card.latest.latency_ms) }} ms SSH</span>
+              <span>sampled {{ relTime(card.latest.ts) }}</span>
+            </div>
+
+            <div class="sov-resources">
+              <div class="sov-resource">
+                <div class="sov-resource-head">
+                  <span><AppIcon name="cpu" :size="13" /> CPU load</span>
+                  <b>{{ card.latest.load1 == null ? "—" : Number(card.latest.load1).toFixed(2) }}</b>
+                </div>
+                <div class="job-progress small">
+                  <div class="job-progress-fill" :class="meterClass(cpuPercent(card.latest))" :style="{ width: `${cpuPercent(card.latest) ?? 0}%` }"></div>
+                </div>
+                <small>{{ card.latest.cpu_count ? `${card.latest.cpu_count} CPUs · load 1m` : "CPU info unavailable" }}</small>
+              </div>
+              <div class="sov-resource">
+                <div class="sov-resource-head">
+                  <span><AppIcon name="layers" :size="13" /> Memory</span>
+                  <b>{{ Math.round(pctValue(card.latest.mem_used, card.latest.mem_total)) }}%</b>
+                </div>
+                <div class="job-progress small">
+                  <div class="job-progress-fill" :class="meterClass(pctValue(card.latest.mem_used, card.latest.mem_total))" :style="{ width: `${pctValue(card.latest.mem_used, card.latest.mem_total)}%` }"></div>
+                </div>
+                <small>{{ formatBytes(card.latest.mem_used) }} / {{ formatBytes(card.latest.mem_total) }}</small>
+              </div>
+              <div class="sov-resource">
+                <div class="sov-resource-head">
+                  <span><AppIcon name="disk" :size="13" /> Disk /</span>
+                  <b>{{ Math.round(pctValue(card.latest.disk_used, card.latest.disk_total)) }}%</b>
+                </div>
+                <div class="job-progress small">
+                  <div class="job-progress-fill" :class="meterClass(pctValue(card.latest.disk_used, card.latest.disk_total))" :style="{ width: `${pctValue(card.latest.disk_used, card.latest.disk_total)}%` }"></div>
+                </div>
+                <small>{{ formatBytes(card.latest.disk_used) }} / {{ formatBytes(card.latest.disk_total) }}</small>
+              </div>
+            </div>
+
+            <div class="sov-stats">
+              <div class="sov-stat">
+                <span>Users</span>
+                <b>AWG {{ card.latest.awg_peers ?? 0 }} · {{ card.latest.awg_online ?? 0 }} online</b>
+                <small>Xray {{ card.latest.xray_clients ?? 0 }} clients</small>
+              </div>
+              <div class="sov-stat">
+                <span>VPN traffic</span>
+                <b>↓ {{ formatBytes(card.latest.awg_tx) }} · ↑ {{ formatBytes(card.latest.awg_rx) }}</b>
+                <small>client download / upload</small>
+              </div>
+              <div class="sov-stat">
+                <span>Host network</span>
+                <b>RX {{ formatBytes(card.latest.net_rx) }} · TX {{ formatBytes(card.latest.net_tx) }}</b>
+                <small>cumulative</small>
+              </div>
+            </div>
+
+            <div class="sov-services">
+              <span
+                v-for="svc in serviceEntries(card.latest)"
+                :key="svc.id"
+                class="sov-chip"
+                :class="serviceClass(svc)"
+                :title="`${svc.container || ''} · ${svc.status || svc.health || ''}`"
+              >
+                <i></i>{{ svc.label }}
+              </span>
+              <span v-if="!serviceEntries(card.latest).length" class="muted">No service data</span>
+            </div>
+          </template>
+          <div v-else class="empty sov-empty">
+            <AppIcon name="clock" :size="16" /> Waiting for tracker sample…
+          </div>
+
+          <footer class="sov-card-foot">
+            <span class="muted">
+              {{ card.server.last_seen ? `Last seen ${relTime(card.server.last_seen)}` : (card.server.tracker_error || card.server.last_error || "Not collected yet") }}
+            </span>
+            <button type="button" class="ghost-btn small" @click="openServer(card.server.id)">
+              <AppIcon name="external" :size="13" /> Open
+            </button>
+          </footer>
+        </article>
+      </div>
+    </section>
+    </template>
+
+    <template v-else-if="data && summary && series">
       <section class="kpis" aria-label="Summary">
         <article class="card kpi kpi-primary">
           <div class="kpi-top"><span class="kpi-label">Online now</span><AppIcon name="wifi" :size="18" /></div>
@@ -287,7 +535,7 @@ onBeforeUnmount(() => {
       </section>
     </template>
     <div v-else class="card empty-card">Waiting for activity data…</div>
-    <footer class="footer">{{ footer }}</footer>
+    <footer v-if="overviewTab === 'activity'" class="footer">{{ footer }}</footer>
     </template>
   </div>
 </template>

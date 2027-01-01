@@ -87,6 +87,7 @@ make db-shell          # psql in the PostgreSQL container
 make health            # health check
 make stop              # stop tower + postgres (keeps data volumes)
 make reset             # stop and delete ALL data volumes (fresh DBs/logs)
+make nuke              # full reset: containers + volumes + local DB/data files + image
 make rebuild           # force rebuild/recreate
 make migrate           # poetry run alembic upgrade head
 make migration-new m="..."  # autogenerate a new Alembic migration

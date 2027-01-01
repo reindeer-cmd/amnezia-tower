@@ -105,7 +105,7 @@
   `DASHBOARD_DB_BACKEND=postgres`. Both backends share the same SQLModel schema
   and Alembic migrations (`backend/migrations/versions/`).
 - Import rejects foreign SQLite files and tower DBs with schema version lower
-  than the running panel (currently schema `5`). A newer-version DB is accepted
+  than the running panel (currently schema `6`). A newer-version DB is accepted
   and its version is preserved; very new unknown tables/features may not be
   understood by older code. On PostgreSQL import only tables/columns known to
   the current SQLModel metadata are copied.

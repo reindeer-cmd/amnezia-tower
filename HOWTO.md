@@ -225,8 +225,18 @@ make reset
 make start              # or make start-postgres
 ```
 
-> Warning: `make reset` is destructive. Export the tower database first if you
-> need a backup.
+For a full reset that also removes the tower image, leftover project volumes,
+and local runtime files (`data/`, `logs/`, local `*.db`/`*.sqlite` files):
+
+```bash
+make nuke               # aliases: make reset-all / make wipe
+make start              # or make start-postgres
+```
+
+`make nuke` keeps `.env` and `clients.json` (configuration, not runtime state).
+
+> Warning: `make reset` and `make nuke` are destructive. Export the tower
+> database first if you need a backup.
 
 ## 4. Database selection, migrations and moving data
 

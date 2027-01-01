@@ -329,7 +329,7 @@ def test_database_export_and_import_job(client: TestClient) -> None:
     assert export.status_code == 200
     assert export.headers["content-type"] == "application/octet-stream"
     assert "amnezia-tower-v" in export.headers["content-disposition"]
-    assert export.headers["x-tower-schema-version"] == "5"
+    assert export.headers["x-tower-schema-version"] == "6"
     data = export.content
 
     rejected = client.post("/api/db/import", content=b"not sqlite")
@@ -345,13 +345,13 @@ def test_database_export_and_import_job(client: TestClient) -> None:
     job = imported.json()["job"]
     done = wait_for_job(client, job["id"], timeout=10)
     assert done["status"] == "success", done
-    assert done["result"]["schema_version"] == 5
+    assert done["result"]["schema_version"] == 6
     logs = client.get(f"/api/jobs/{job['id']}/logs").json()["logs"]
     assert any(entry["message"] == "Completed" for entry in logs)
 
     info = client.get("/api/db").json()["database"]
     assert info["app_id"] == "amnezia-tower"
-    assert info["schema_version"] == 5
+    assert info["schema_version"] == 6
 
 
 def test_logging_writes_console_and_file_with_env_path(tmp_path: Path, monkeypatch) -> None:

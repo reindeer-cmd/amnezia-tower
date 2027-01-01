@@ -100,6 +100,9 @@ async function generateConfig(user: PanelUser, assignment: PanelAssignment) {
     if (result.type === "links") {
       const links = result.links || {};
       ui.toast(links.tg_link ? `Link ready: ${links.tg_link}` : "No link configured for this service");
+    } else if (result.type === "config") {
+      configPickerUser.value = null;
+      ui.toast("Config and files ready");
     }
   } catch (err: any) {
     ui.toast("Config failed: " + (err?.message || err), "err");

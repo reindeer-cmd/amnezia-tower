@@ -31,7 +31,7 @@ backend/
 ├── domain/          # pure contracts
 │   ├── models.py    # Pydantic request/action/response models
 │   ├── errors.py    # AppError
-│   └── constants.py # TOWER_APP_ID, TOWER_SCHEMA_VERSION (=5)
+│   └── constants.py # TOWER_APP_ID, TOWER_SCHEMA_VERSION (=6)
 ├── migrations/      # Alembic env.py, template, versioned migration files
 ├── infrastructure/  # adapters
 │   ├── orm.py       # SQLModel tables, SQLite/PostgreSQL engines/sessions
@@ -117,6 +117,16 @@ UI behavior:
 - Overview (`/activity`) only polls and renders activity data when at least one
   server exists. With no servers configured it shows an add-server empty state
   (and stops/resets activity polling) instead of the overview/collector error.
+- Overview has tabs: **Activity** (existing activity KPIs/charts/users/events)
+  and **Server health & usage**, fed by per-server tracker history
+  (`GET /api/servers/{id}/history`): per-server reachability,
+  host/OS/uptime/latency, CPU load/memory/disk meters, AWG/Xray user counts,
+  VPN traffic totals, host network RX/TX, Docker container count and service
+  health chips, plus fleet summary pills (reachable servers, online AWG users,
+  Xray clients, running services, VPN traffic).
+- Generating a panel-user config from the **Configs** picker closes the picker
+  once the config is ready, opens the config/QR modal with all generated files,
+  and shows a “Config and files ready” notice.
 - Tower database card uses aligned stat/action columns on the Servers page;
   server dashboard KPIs (4-column grid), history metrics and charts align in
   consistent grids.

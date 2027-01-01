@@ -108,6 +108,10 @@ skipped until a hostname and ACME email are configured.
 
 ## Per-server tracking and history
 
+The Overview page has a **Server health & usage** tab built from tracker
+history: resource usage (load, memory, disk), users/traffic, latency, Docker
+containers and per-service health cards for every configured server.
+
 A background tower thread polls every configured server over SSH in parallel
 (default `TRACKER_INTERVAL=60` seconds). It collects host/OS/uptime/load/CPU/
 memory/disk/network counters, Docker and service states, AWG peer/TX/RX

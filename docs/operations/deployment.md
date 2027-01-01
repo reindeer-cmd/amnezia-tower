@@ -55,6 +55,7 @@ make dev-postgres         # dev watch with PostgreSQL backend
 make stop / down          # stop containers (keeps data volumes)
 make restart              # restart containers
 make reset                # stop containers and DELETE tower + Postgres data volumes (fresh)
+make nuke                 # full reset: containers + volumes + local DB/data files + image
 make rebuild              # rebuild and recreate
 make logs                 # follow tower container logs
 make logs-backend         # tail /data/logs/amnezia-tower.log in container
@@ -89,6 +90,16 @@ the PostgreSQL volume, and all DB/log data):
 make reset
 make start              # or make start-postgres
 ```
+
+For a full reset including the tower image, leftover Compose project volumes,
+and local runtime files (`data/`, `logs/`, local `*.db`/`*.sqlite` files), use:
+
+```bash
+make nuke               # aliases: make reset-all / make wipe
+make start              # or make start-postgres
+```
+
+`make nuke` preserves `.env` and `clients.json` (configuration vs. runtime state).
 
 - Containers: `amnezia-vpn-dashboard` (command `python3 -m backend.main`,
   uvicorn, single worker) and `amnezia-vpn-dashboard-postgres`
@@ -246,7 +257,7 @@ make start              # or make start-postgres / make rebuild
 ```
 
 On startup the backend runs Alembic migrations for the active backend to head
-(current schema version `5`), ensures tower metadata, marks stale background jobs
+(current schema version `6`), ensures tower metadata, marks stale background jobs
 as failed, and clears stale locks. Database schema versions are never lowered;
 importing a database older than the running panel is rejected (see
 [database backup and migration](database-backup.md)).

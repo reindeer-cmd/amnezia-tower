@@ -8,7 +8,7 @@ export DOCKER_CONTEXT
 CONTAINER ?= amnezia-vpn-dashboard
 DB_BACKEND ?= sqlite
 
-.PHONY: help start start-sqlite start-postgres up tower stop down reset restart build rebuild \
+.PHONY: help start start-sqlite start-postgres up tower stop down reset nuke reset-all wipe restart build rebuild \
         dev dev-sqlite dev-postgres watch \
         logs logs-backend logs-postgres ps health shell db-shell \
         frontend-install frontend-build frontend-dev typecheck \
@@ -54,6 +54,19 @@ down: stop ## Alias for stop
 
 reset: ## Stop containers and delete ALL tower data volumes (SQLite DB, Postgres, logs = fresh)
 	$(COMPOSE) down -v --remove-orphans
+
+nuke: ## Full reset: remove tower containers, images, DB/volume data and local runtime files (keeps .env/clients.json)
+	-$(COMPOSE) down -v --remove-orphans --rmi local
+	-docker rm -f $(CONTAINER) amnezia-vpn-dashboard-postgres
+	-docker volume ls -q --filter label=com.docker.compose.project=$${COMPOSE_PROJECT_NAME:-$$(basename "$$PWD")} | xargs -r docker volume rm -f
+	-docker volume rm -f vpn-dashboard_vpn-dashboard-data vpn-dashboard_vpn-dashboard-postgres vpn-dashboard-data vpn-dashboard-postgres
+	rm -rf data logs
+	find . -maxdepth 2 -type f \( -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' -o -name '*.sqlite' -o -name '*.sqlite3' \) -delete
+	@echo "Tower fully reset (containers, volumes, local runtime files and image removed)."
+	@echo "Start a fresh tower with: make start  (or make start-postgres)"
+
+reset-all: nuke ## Alias for nuke
+wipe: nuke ## Alias for nuke
 
 restart: ## Restart the tower containers
 	$(COMPOSE) restart

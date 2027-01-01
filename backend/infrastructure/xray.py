@@ -1,5 +1,5 @@
 from __future__ import annotations
-import base64, datetime, json, os, re, secrets, sqlite3, struct, subprocess, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
+import base64, datetime, json, os, re, secrets, struct, subprocess, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 from typing import Any
 from . import core as _core
 for _k, _v in vars(_core).items():

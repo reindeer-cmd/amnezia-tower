@@ -9,7 +9,8 @@ keys, panel users, service configs, jobs, history, and tower metadata.
 - UI: **All servers → Tower database → Export DB**
 - API: `GET /api/db/export`
 - Implementation: SQLite backup API creates a consistent snapshot while the
-  dashboard is running; the snapshot is validated before download.
+  dashboard is running; the snapshot is validated via the SQLModel ORM before
+  download.
 - Filename: `amnezia-tower-v<schema_version>-<UTC timestamp>.db`
 - Response headers include `X-Tower-Schema-Version`.
 - Export is rejected if a database import job currently locks the DB, or if
@@ -21,18 +22,20 @@ keys, panel users, service configs, jobs, history, and tower metadata.
 - API: `POST /api/db/import` with the raw SQLite file as request body
   (`Content-Type: application/octet-stream`); returns `202 {"job": ...}`.
 - Import requires no other active background jobs; the `database:tower` target
-  is locked during import.
-- The uploaded bytes are saved to a temporary file and validated:
+  is locked exclusively during import.
+- The uploaded bytes are saved to a temporary file and validated through the
+  SQLModel ORM:
   1. SQLite header and `PRAGMA integrity_check` must pass.
   2. Required tower tables must exist (`tower_meta`, `servers`,
-     `panel_users`, `panel_user_services`, `jobs`).
+     `panel_users`, `panel_user_services`, `jobs`, `job_locks`).
   3. `tower_meta.app_id` must equal `amnezia-tower`.
   4. `tower_meta.schema_version` must be greater than or equal to the running
-     panel's `TOWER_SCHEMA_VERSION`. Lower versions are rejected; non-tower
-     SQLite files are rejected before the live database is touched.
+     panel's `TOWER_SCHEMA_VERSION` (currently `3`). Lower versions are
+     rejected; non-tower SQLite files are rejected before the live database is
+     touched.
 - A valid candidate is copied into the live DB with the SQLite backup API
-  inside the import background job. Stale queued/running jobs from imported
-  data are marked failed.
+  inside the import background job, the ORM engine is reinitialized, and stale
+  queued/running jobs from imported data are marked failed.
 - Newer schema versions are accepted and their version number is preserved (the
   panel never downgrades a DB version). Importing a DB from a newer panel may
   contain tables/features unknown to older code.

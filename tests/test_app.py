@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the Amnezia VPN Activity Dashboard (stdlib unittest only)."""
+"""Unit tests for the Amnezia VPN activity parsing, scraping and metrics."""
 
 from __future__ import annotations
 
@@ -14,7 +14,9 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import app  # noqa: E402
+from backend.infrastructure import activity as app  # noqa: E402
+from backend.infrastructure import orm  # noqa: E402
+from sqlmodel import select  # noqa: E402
 
 
 def interface_line(iface: str, port: int = 37699) -> str:
@@ -190,12 +192,12 @@ class ScrapeTests(unittest.TestCase):
             self.assertEqual(res["active_30d"], 1)
             self.assertEqual(res["total_peers"], 2)
 
-            snap = conn.execute("SELECT * FROM snapshots ORDER BY ts DESC LIMIT 1").fetchone()
-            self.assertEqual(snap["online"], 1)
-            self.assertEqual(snap["total_peers"], 2)
-            events = conn.execute("SELECT * FROM events ORDER BY id").fetchall()
+            snap = conn.exec(select(orm.Snapshot).order_by(orm.Snapshot.ts.desc()).limit(1)).first()
+            self.assertEqual(snap.online, 1)
+            self.assertEqual(snap.total_peers, 2)
+            events = conn.exec(select(orm.Event).order_by(orm.Event.id)).all()
             self.assertEqual(len(events), 1)
-            self.assertEqual(events[0]["type"], "connect")
+            self.assertEqual(events[0].type, "connect")
 
             # Second cycle: traffic increases; peer 1 still online, no new events.
             res = app.scrape_once(
@@ -205,15 +207,15 @@ class ScrapeTests(unittest.TestCase):
                 clients,
                 online_window=300,
             )
-            snap = conn.execute("SELECT * FROM snapshots ORDER BY ts DESC LIMIT 1").fetchone()
-            self.assertEqual(snap["rx_delta"], 50)  # upload (server rx)
-            self.assertEqual(snap["tx_delta"], 100)  # download (server tx)
-            self.assertEqual(snap["dt"], 20)
-            self.assertEqual(snap["online"], 2)
-            events = conn.execute("SELECT * FROM events ORDER BY id").fetchall()
+            snap = conn.exec(select(orm.Snapshot).order_by(orm.Snapshot.ts.desc()).limit(1)).first()
+            self.assertEqual(snap.rx_delta, 50)  # upload (server rx)
+            self.assertEqual(snap.tx_delta, 100)  # download (server tx)
+            self.assertEqual(snap.dt, 20)
+            self.assertEqual(snap.online, 2)
+            events = conn.exec(select(orm.Event).order_by(orm.Event.id)).all()
             self.assertEqual(len(events), 2)
-            self.assertEqual(events[1]["type"], "connect")
-            self.assertEqual(events[1]["allowed_ip"], "10.8.1.2")
+            self.assertEqual(events[1].type, "connect")
+            self.assertEqual(events[1].allowed_ip, "10.8.1.2")
 
             # Peer 1 handshake ages out; peer 2 fresh.
             res = app.scrape_once(
@@ -224,7 +226,7 @@ class ScrapeTests(unittest.TestCase):
                 online_window=300,
             )
             self.assertEqual(res["online"], 1)
-            types = [(e["type"], e["allowed_ip"]) for e in conn.execute("SELECT * FROM events ORDER BY id").fetchall()]
+            types = [(e.type, e.allowed_ip) for e in conn.exec(select(orm.Event).order_by(orm.Event.id)).all()]
             self.assertIn(("disconnect", "10.8.1.1"), types)
 
             overview = app.build_overview(self.db_path, "1h", 300, "Test Server", ["amnezia-awg2"])
@@ -284,8 +286,8 @@ class ScrapeTests(unittest.TestCase):
             self.assertEqual(res["online"], 0)
             self.assertEqual(res["active_24h"], 1)
 
-            events = conn.execute("SELECT type FROM events ORDER BY id").fetchall()
-            self.assertEqual([e["type"] for e in events], ["connect", "disconnect"])
+            events = conn.exec(select(orm.Event).order_by(orm.Event.id)).all()
+            self.assertEqual([e.type for e in events], ["connect", "disconnect"])
         finally:
             conn.close()
 
@@ -304,11 +306,11 @@ class ScrapeTests(unittest.TestCase):
                 override,
                 server_clients=server_clients,
             )
-            rows = {r["public_key"]: r for r in conn.execute("SELECT * FROM peers").fetchall()}
-            self.assertEqual(rows[self.key1]["alias"], "Phone Override")
-            self.assertEqual(rows[self.key1]["name_source"], "clients.json")
-            self.assertEqual(rows[self.key2]["alias"], "Laptop Server")
-            self.assertEqual(rows[self.key2]["name_source"], "amnezia")
+            rows = {r.public_key: r for r in conn.exec(select(orm.Peer)).all()}
+            self.assertEqual(rows[self.key1].alias, "Phone Override")
+            self.assertEqual(rows[self.key1].name_source, "clients.json")
+            self.assertEqual(rows[self.key2].alias, "Laptop Server")
+            self.assertEqual(rows[self.key2].name_source, "amnezia")
 
             # Server names are used when clients.json has no override, and
             # renames in clientsTable are picked up on the next scrape.
@@ -356,10 +358,10 @@ class ScrapeTests(unittest.TestCase):
                 [{"container": "amnezia-awg2", "dump": None, "error": "container not found"}],
                 [],
             )
-            snap = conn.execute("SELECT * FROM snapshots ORDER BY ts DESC LIMIT 1").fetchone()
-            self.assertEqual(snap["status"], 0)
-            self.assertEqual(snap["online"], 1)
-            self.assertIn("container not found", snap["error"])
+            snap = conn.exec(select(orm.Snapshot).order_by(orm.Snapshot.ts.desc()).limit(1)).first()
+            self.assertEqual(snap.status, 0)
+            self.assertEqual(snap.online, 1)
+            self.assertIn("container not found", snap.error)
             overview = app.build_overview(self.db_path, "1h", 300, "Test", [])
             self.assertEqual(overview["server"]["status"], 0)
             self.assertEqual(overview["summary"]["online"], 1)

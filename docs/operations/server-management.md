@@ -14,9 +14,12 @@ Required fields:
   for port-hopping relays or NAT)
 - Client DNS (default `1.1.1.1, 8.8.8.8`)
 
-Saving tests SSH connectivity first, then probes the server. Editing a server
-runs as a background job and locks the server target. The SSH password is kept
-in the local SQLite DB and never returned by the API.
+Saving (`POST /api/servers`) runs as a background `create-server` job locked to
+`server:new`: it tests SSH connectivity, stores the server, and probes it. The
+API returns `202 {"job": ...}` and the UI waits for the job result. Editing a
+server runs as a background job and locks the `server:<id>` target. The SSH
+password is kept in the local SQLite DB via the ORM and never returned by the
+API.
 
 ## Probe and server workspace
 
@@ -53,10 +56,12 @@ Service config/actions:
 
 - `GET /api/servers/{id}/services` — all service statuses/configs.
 - `GET|PATCH|POST /api/servers/{id}/services/{service}` — read/update service
-  config (config updates are stored locally and lock server/service targets).
+  config (`ServiceConfigUpdate` Pydantic model; config updates are stored
+  locally and check server/service locks first).
 - `POST /api/servers/{id}/services/{service}/{action}` — background job with
   actions such as `install`, `configure`, `apply`, `reinstall`, `start`, `stop`,
-  `restart`, `logs`; Cloudflare adds `deploy` and `test`.
+  `restart`, `logs`; Cloudflare adds `deploy` and `test`. Jobs hold both the
+  server and service locks.
 
 ### Fresh-server provisioning
 

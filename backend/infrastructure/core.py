@@ -12,7 +12,6 @@ import json
 import os
 import re
 import secrets
-import sqlite3
 import struct
 import subprocess
 import threading
@@ -23,6 +22,10 @@ import urllib.request
 import uuid
 import zlib
 from typing import Any
+
+from ..domain.constants import TOWER_APP_ID, TOWER_SCHEMA_VERSION
+from ..domain.errors import AppError, ManagementError
+from . import orm
 
 AWG_PARAM_KEYS = [
     "Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4",
@@ -39,154 +42,6 @@ INTERFACE_ORDER = [
 ]
 PEER_ORDER = ["PublicKey", "PresharedKey", "AllowedIPs", "Endpoint", "PersistentKeepalive"]
 
-TOWER_APP_ID = "amnezia-tower"
-TOWER_SCHEMA_VERSION = 2
-
-MANAGEMENT_SCHEMA = """
-CREATE TABLE IF NOT EXISTS tower_meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS server_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    server_id INTEGER NOT NULL,
-    ts INTEGER NOT NULL,
-    reachable INTEGER NOT NULL DEFAULT 0,
-    latency_ms REAL,
-    hostname TEXT NOT NULL DEFAULT '',
-    os_name TEXT NOT NULL DEFAULT '',
-    uptime_s INTEGER,
-    load1 REAL,
-    load5 REAL,
-    load15 REAL,
-    cpu_count INTEGER,
-    mem_total INTEGER,
-    mem_used INTEGER,
-    disk_total INTEGER,
-    disk_used INTEGER,
-    net_rx INTEGER,
-    net_tx INTEGER,
-    docker_running INTEGER NOT NULL DEFAULT 0,
-    docker_total INTEGER NOT NULL DEFAULT 0,
-    awg_peers INTEGER NOT NULL DEFAULT 0,
-    awg_online INTEGER NOT NULL DEFAULT 0,
-    awg_rx INTEGER NOT NULL DEFAULT 0,
-    awg_tx INTEGER NOT NULL DEFAULT 0,
-    xray_clients INTEGER NOT NULL DEFAULT 0,
-    services_json TEXT NOT NULL DEFAULT '{}',
-    enforcer_json TEXT NOT NULL DEFAULT '{}',
-    error TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_server_history_server_ts
-    ON server_history(server_id, ts);
-
-CREATE TABLE IF NOT EXISTS servers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    ssh_host TEXT NOT NULL,
-    ssh_port INTEGER NOT NULL DEFAULT 22,
-    ssh_user TEXT NOT NULL,
-    ssh_password TEXT NOT NULL DEFAULT '',
-    container TEXT NOT NULL DEFAULT 'amnezia-awg2',
-    client_endpoint_host TEXT,
-    client_endpoint_port INTEGER,
-    client_dns TEXT NOT NULL DEFAULT '1.1.1.1, 8.8.8.8',
-    xray_container TEXT NOT NULL DEFAULT 'amnezia-xray',
-    xray_client_endpoint_host TEXT,
-    xray_client_endpoint_port INTEGER,
-    detected_port INTEGER,
-    server_public_key TEXT,
-    subnet TEXT,
-    last_status TEXT NOT NULL DEFAULT 'unknown',
-    last_error TEXT,
-    last_probe INTEGER,
-    tracker_reachable INTEGER NOT NULL DEFAULT 0,
-    last_seen INTEGER,
-    tracker_error TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS managed_clients (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    server_id INTEGER NOT NULL,
-    client_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    allowed_ip TEXT,
-    private_key TEXT NOT NULL,
-    psk TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    UNIQUE(server_id, client_id)
-);
-CREATE INDEX IF NOT EXISTS idx_managed_clients_server ON managed_clients(server_id);
-
-CREATE TABLE IF NOT EXISTS server_services (
-    server_id INTEGER NOT NULL,
-    service TEXT NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    config_json TEXT NOT NULL DEFAULT '{}',
-    updated_at INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (server_id, service)
-);
-
-CREATE TABLE IF NOT EXISTS jobs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL,
-    target_type TEXT NOT NULL,
-    target_key TEXT NOT NULL,
-    action TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'queued',
-    progress INTEGER NOT NULL DEFAULT 0,
-    message TEXT NOT NULL DEFAULT '',
-    result_json TEXT NOT NULL DEFAULT '',
-    error TEXT,
-    created_at INTEGER NOT NULL,
-    started_at INTEGER,
-    finished_at INTEGER
-);
-CREATE INDEX IF NOT EXISTS idx_jobs_target ON jobs(target_type, target_key, status);
-CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
-
-CREATE TABLE IF NOT EXISTS panel_users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    note TEXT NOT NULL DEFAULT '',
-    enabled INTEGER NOT NULL DEFAULT 1,
-    expires_at INTEGER,
-    data_limit_bytes INTEGER NOT NULL DEFAULT 0,
-    speed_limit_kbps INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS panel_user_services (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    server_id INTEGER NOT NULL,
-    service TEXT NOT NULL,
-    credential_json TEXT NOT NULL DEFAULT '{}',
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    UNIQUE(user_id, server_id, service)
-);
-CREATE INDEX IF NOT EXISTS idx_panel_user_services_user ON panel_user_services(user_id);
-
-CREATE TABLE IF NOT EXISTS cloudflare_settings (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    enabled INTEGER NOT NULL DEFAULT 0,
-    api_token TEXT NOT NULL DEFAULT '',
-    account_id TEXT NOT NULL DEFAULT '',
-    worker_name TEXT NOT NULL DEFAULT '',
-    worker_host TEXT NOT NULL DEFAULT '',
-    worker_edge_ip TEXT NOT NULL DEFAULT '',
-    ws_path TEXT NOT NULL DEFAULT '',
-    origin_host TEXT NOT NULL DEFAULT '',
-    origin_port INTEGER NOT NULL DEFAULT 8080,
-    updated_at INTEGER NOT NULL DEFAULT 0
-);
-"""
-
 _LOCKS: dict[int, threading.Lock] = {}
 
 
@@ -194,59 +49,9 @@ def _lock_for(server_id: int) -> threading.Lock:
     return _LOCKS.setdefault(server_id, threading.Lock())
 
 
-class ManagementError(Exception):
-    def __init__(self, message: str, status: int = 400):
-        super().__init__(message)
-        self.message = message
-        self.status = status
-
-
-def _connect(db_path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path, timeout=15)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=8000")
-    return conn
-
-
 def init_management_db(db_path: str) -> None:
-    conn = _connect(db_path)
-    try:
-        conn.executescript(MANAGEMENT_SCHEMA)
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(servers)").fetchall()}
-        migrations = {
-            "xray_container": "ALTER TABLE servers ADD COLUMN xray_container TEXT NOT NULL DEFAULT 'amnezia-xray'",
-            "xray_client_endpoint_host": "ALTER TABLE servers ADD COLUMN xray_client_endpoint_host TEXT",
-            "xray_client_endpoint_port": "ALTER TABLE servers ADD COLUMN xray_client_endpoint_port INTEGER",
-            "tracker_reachable": "ALTER TABLE servers ADD COLUMN tracker_reachable INTEGER NOT NULL DEFAULT 0",
-            "last_seen": "ALTER TABLE servers ADD COLUMN last_seen INTEGER",
-            "tracker_error": "ALTER TABLE servers ADD COLUMN tracker_error TEXT",
-        }
-        for name, sql in migrations.items():
-            if name not in cols:
-                conn.execute(sql)
-        conn.execute("INSERT OR IGNORE INTO cloudflare_settings (id) VALUES (1)")
-        meta = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM tower_meta").fetchall()}
-        if meta.get("app_id") and meta["app_id"] != TOWER_APP_ID:
-            raise ManagementError("This SQLite file is not an Amnezia Tower database", 409)
-        conn.execute(
-            "INSERT INTO tower_meta (key, value) VALUES ('app_id', ?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (TOWER_APP_ID,),
-        )
-        try:
-            existing_version = int(meta.get("schema_version") or 0)
-        except ValueError:
-            existing_version = 0
-        version = max(existing_version, TOWER_SCHEMA_VERSION)
-        conn.execute(
-            "INSERT INTO tower_meta (key, value) VALUES ('schema_version', ?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (str(version),),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    """Create/upgrade all tower tables using the SQLModel metadata."""
+    orm.initialize_database(db_path)
 
 
 def _b64(data: str | bytes) -> str:
@@ -376,10 +181,10 @@ def _validate_server_payload(data: dict[str, Any], existing: dict[str, Any] | No
 
 
 
-def _server_public(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+def _server_public(row: dict[str, Any]) -> dict[str, Any]:
     d = dict(row)
     d.pop("ssh_password", None)
-    d["has_password"] = bool(row["ssh_password"]) if not isinstance(row, dict) else bool(row.get("ssh_password"))
+    d["has_password"] = bool(row.get("ssh_password"))
     d.setdefault("xray_container", "amnezia-xray")
     d.setdefault("xray_client_endpoint_host", None)
     d.setdefault("xray_client_endpoint_port", None)
@@ -425,12 +230,10 @@ def _clean_host(value: Any) -> str:
 
 
 def _first_server_row(db_path: str) -> dict[str, Any] | None:
-    conn = _connect(db_path)
-    try:
-        row = conn.execute("SELECT * FROM servers ORDER BY id LIMIT 1").fetchone()
-        return dict(row) if row is not None else None
-    finally:
-        conn.close()
+    from sqlmodel import select
+    with orm.session_scope(db_path) as session:
+        server = session.exec(select(orm.Server).order_by(orm.Server.id).limit(1)).first()
+        return orm.row_dict(server)
 
 
 def _subnet_info(address: str) -> tuple[str, int]:
@@ -559,21 +362,21 @@ def _serialize_clients_table(clients: list[dict[str, Any]]) -> str:
 
 def _service_get_config(db_path: str, server_id: int, service: str,
                         default: dict[str, Any] | None = None) -> dict[str, Any]:
-    conn = _connect(db_path)
-    try:
-        row = conn.execute(
-            "SELECT config_json FROM server_services WHERE server_id=? AND service=?",
-            (server_id, service),
-        ).fetchone()
-    finally:
-        conn.close()
+    from sqlmodel import select
     base = dict(default or {})
-    if row is None:
-        return base
-    try:
-        cfg = json.loads(row["config_json"] or "{}")
-    except Exception:
-        cfg = {}
+    with orm.session_scope(db_path) as session:
+        row = session.exec(
+            select(orm.ServerService).where(
+                orm.ServerService.server_id == int(server_id),
+                orm.ServerService.service == service,
+            )
+        ).first()
+        if row is None:
+            return base
+        try:
+            cfg = json.loads(row.config_json or "{}")
+        except Exception:
+            cfg = {}
     if isinstance(cfg, dict):
         base.update(cfg)
     return base
@@ -581,49 +384,58 @@ def _service_get_config(db_path: str, server_id: int, service: str,
 
 def _service_save_config(db_path: str, server_id: int, service: str,
                          config: dict[str, Any], enabled: bool | None = None) -> None:
-    conn = _connect(db_path)
-    try:
-        conn.execute(
-            """INSERT INTO server_services (server_id, service, enabled, config_json, updated_at)
-               VALUES (?,?,?,?,?)
-               ON CONFLICT(server_id, service) DO UPDATE SET
-                 enabled=CASE WHEN ? IS NULL THEN enabled ELSE ? END,
-                 config_json=excluded.config_json,
-                 updated_at=excluded.updated_at""",
-            (server_id, service, 1 if (enabled is None or enabled) else 0,
-             json.dumps(config, separators=(",", ":")), int(time.time()),
-             1 if enabled is None else (1 if enabled else 0),
-             1 if enabled is None else (1 if enabled else 0)),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    from sqlmodel import select
+    with orm.session_scope(db_path) as session:
+        row = session.exec(
+            select(orm.ServerService).where(
+                orm.ServerService.server_id == int(server_id),
+                orm.ServerService.service == service,
+            )
+        ).first()
+        now = int(time.time())
+        if row is None:
+            row = orm.ServerService(
+                server_id=int(server_id),
+                service=service,
+                enabled=1 if (enabled is None or enabled) else 0,
+                config_json=json.dumps(config, separators=(",", ":")),
+                updated_at=now,
+            )
+            session.add(row)
+        else:
+            if enabled is not None:
+                row.enabled = 1 if enabled else 0
+            row.config_json = json.dumps(config, separators=(",", ":"))
+            row.updated_at = now
+            session.add(row)
+        session.commit()
 
 
 def get_server(db_path: str, server_id: int) -> dict[str, Any]:
-    conn = _connect(db_path)
-    try:
-        row = conn.execute("SELECT * FROM servers WHERE id=?", (server_id,)).fetchone()
-        if row is None:
+    with orm.session_scope(db_path) as session:
+        server = session.get(orm.Server, int(server_id))
+        if server is None:
             raise ManagementError("Server not found", 404)
-        return dict(row)
-    finally:
-        conn.close()
+        result = orm.row_dict(server)
+        assert result is not None
+        return result
 
 
 def _save_probe(db_path: str, server_id: int, status: str, error: str | None,
                 detected_port: int | None = None, public_key: str | None = None,
                 subnet: str | None = None) -> None:
-    conn = _connect(db_path)
-    try:
-        conn.execute(
-            """UPDATE servers SET last_status=?, last_error=?, last_probe=?,
-               detected_port=COALESCE(?, detected_port),
-               server_public_key=COALESCE(?, server_public_key),
-               subnet=COALESCE(?, subnet)
-               WHERE id=?""",
-            (status, error, int(time.time()), detected_port, public_key, subnet, server_id),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    with orm.session_scope(db_path) as session:
+        server = session.get(orm.Server, int(server_id))
+        if server is None:
+            return
+        server.last_status = status
+        server.last_error = error
+        server.last_probe = int(time.time())
+        if detected_port is not None:
+            server.detected_port = detected_port
+        if public_key is not None:
+            server.server_public_key = public_key
+        if subnet is not None:
+            server.subnet = subnet
+        session.add(server)
+        session.commit()

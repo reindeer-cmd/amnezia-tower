@@ -2,8 +2,10 @@
 
 ## Environment variables
 
-Defaults are defined in `app.py`; `docker-compose.yml` passes the common ones.
-Set secrets through environment/compose overrides, never commit them.
+Defaults are defined by the pydantic-settings `Settings` model in
+`backend/infrastructure/config.py`; `docker-compose.yml` passes the common ones.
+Set secrets through environment/compose overrides, never commit them. A local
+`.env` file is read by `pydantic-settings` when present (git-ignored).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -18,12 +20,23 @@ Set secrets through environment/compose overrides, never commit them.
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Local Docker API socket for non-SSH monitoring fallback |
 | `SCRAPE_INTERVAL` | `20` | Seconds between legacy AWG activity scrapes (min 5) |
 | `TRACKER_INTERVAL` | `60` | Seconds between per-server tracker collections (min 15) |
+| `QUOTA_INTERVAL` | `60` | Seconds between panel-user quota reconciliations (min 5) |
 | `ONLINE_WINDOW` | `300` | Seconds after last handshake/traffic to count a peer online |
 | `RETENTION_DAYS` | `30` | Retention for activity history and `server_history` |
 | `SERVER_NAME` | hostname | Display name / metric label |
 | `DASHBOARD_USER` | `admin` | HTTP Basic auth username |
 | `DASHBOARD_PASSWORD` | empty | Enable HTTP Basic auth when non-empty |
-| `LOG_LEVEL` | `INFO` | Python logging level |
+| `LOG_LEVEL` | `INFO` | Console + file logging level (`DEBUG`, `INFO`, ...) |
+| `LOG_DIR` | `/data/logs` | Directory used when `LOG_FILE` is not set |
+| `LOG_FILE` | unset | Explicit log file path (overrides `LOG_DIR`); resolved default is `<LOG_DIR>/amnezia-tower.log` |
+| `LOG_MAX_BYTES` | `10485760` | Rotating log file max size before rotation (min 1024) |
+| `LOG_BACKUP_COUNT` | `5` | Number of rotated log files to keep |
+| `JOB_WORKERS` | `4` | Background job thread-pool workers (min 1) |
+
+Logging always writes to stdout and to the rotating file path unless the file
+path cannot be created (in which case a warning is logged and console logging
+continues). In Docker the log file lives in the named volume at
+`/data/logs/amnezia-tower.log` by default.
 
 ### `clients.json`
 

@@ -18,15 +18,20 @@
 - Shared state is in `static/js/state.js`; use `$()` for element lookup.
 - Use `api()` for JSON requests, `esc()` for all dynamic HTML, `showToast()` for
   user feedback. Do not inject unescaped server data.
-- Long-running server/service/user/config/database-import actions return a job
-  (`202 {"job": ...}`). Start with `api()`, call `refreshJobs()`, await
-  `waitForJob()`, then `refreshJobs()` again and refresh affected views.
+- Long-running server/service/user/config/database-import/Cloudflare actions
+  return a job (`202 {"job": ...}`). Start with `api()`, call `refreshJobs()`,
+  await `waitForJob()`, then `refreshJobs()` again and refresh affected views.
+  Server creation (`POST /api/servers`) is also a job; wait for it and use
+  `done.result`.
 - Respect locks: disable controls with `activeJobFor(targetType, targetKey)`
-  and show progress/messages; do not allow edits while a target is locked.
+  and show progress/messages; do not allow edits while a target is locked. Job
+  payloads include a `locks` array for multi-entity locks; `activeJobFor` checks
+  every lock and falls back to the primary target.
 - Keep existing visual patterns/classes (`card`, `ghost-btn`, `primary-btn`,
   `badge`, `service-tab`, `job-progress`, etc.) and mobile-friendly layouts.
 - Jobs tray/modal and polling live in `jobs.js`; app init/hooks are in
-  `main.js`; view switching/sidebar is in `workspace.js`.
+  `main.js`; view switching/sidebar is in `workspace.js`. The legacy activity
+  view script is `static/app.js` (loaded by `index.html` alongside the modules).
 - Database export/import UI is in `database.js`; binary download/upload uses raw
   `fetch` because responses are files, not JSON.
 

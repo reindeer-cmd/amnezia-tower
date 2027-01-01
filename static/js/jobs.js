@@ -11,12 +11,19 @@ export function activateJobs() {
   return (state.jobs || []).filter((j) => j.status === "queued" || j.status === "running");
 }
 
+function jobLocks(job) {
+  if (Array.isArray(job.locks) && job.locks.length) return job.locks;
+  return [{ target_type: job.target_type, target_key: job.target_key }];
+}
+
 export function activeJobFor(targetType, targetKey) {
   const key = targetKey == null ? null : String(targetKey);
   return (state.jobs || []).find((j) =>
     (j.status === "queued" || j.status === "running") &&
-    j.target_type === targetType &&
-    (key === null || String(j.target_key) === key)
+    jobLocks(j).some((lock) =>
+      lock.target_type === targetType &&
+      (key === null || String(lock.target_key) === key)
+    )
   ) || null;
 }
 

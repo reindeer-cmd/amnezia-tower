@@ -47,7 +47,7 @@ Organization: <https://github.com/orgs/amnezia-vpn/repositories>
 ## What the tower implements itself
 
 - SSH orchestration, Docker container management, user/config lifecycle and
-  backups using the Python standard library.
+  backups using the FastAPI/SQLModel backend stack.
 - Amnezia app config compatibility (`vpn://` qCompress/base64url payloads),
   native AWG `.conf`, native Xray JSON, `vless://`, Telegram proxy links.
 - Activity/history collection (first-server AWG scrape + per-server tracker),

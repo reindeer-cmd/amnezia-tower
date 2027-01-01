@@ -18,10 +18,17 @@ services:
       DASHBOARD_PORT: 8080
       SCRAPE_INTERVAL: ${SCRAPE_INTERVAL:-20}
       TRACKER_INTERVAL: ${TRACKER_INTERVAL:-60}
+      QUOTA_INTERVAL: ${QUOTA_INTERVAL:-60}
       ONLINE_WINDOW: ${ONLINE_WINDOW:-300}
       RETENTION_DAYS: ${RETENTION_DAYS:-30}
       DASHBOARD_USER: ${DASHBOARD_USER:-admin}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_DIR: /data/logs
+      LOG_FILE: ${LOG_FILE:-}
+      LOG_MAX_BYTES: ${LOG_MAX_BYTES:-10485760}
+      LOG_BACKUP_COUNT: ${LOG_BACKUP_COUNT:-5}
+      JOB_WORKERS: ${JOB_WORKERS:-4}
     mem_limit: 192m
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]

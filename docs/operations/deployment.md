@@ -10,9 +10,11 @@ servers over SSH. Do not run a dashboard container on the VPN servers.
   needs root or passwordless sudo plus Docker access.
 - Remote servers must have `python3` available for the installed offline user
   enforcer (used by the systemd timer/cron fallback).
-- No Python packages are installed in the image; the dashboard uses the Python
-  standard library. The image installs `openssh-client`, `sshpass`, and
-  `qrencode` on Debian bookworm-slim.
+- The Docker image is self-contained: it creates `/opt/venv`, installs runtime
+  requirements from `requirements.txt` (FastAPI, uvicorn, Pydantic, pydantic-
+  settings, dependency-injector, SQLModel/SQLAlchemy), and installs
+  `openssh-client`, `sshpass`, `qrencode` on Debian bookworm-slim. No host Python
+  packages are needed to run Docker.
 
 ## Local Docker deployment
 
@@ -24,51 +26,76 @@ From the repository root:
 # open http://127.0.0.1:8080
 ```
 
-- Container: `amnezia-vpn-dashboard`
+- Container: `amnezia-vpn-dashboard`, command `python3 -m backend.main`
+  (uvicorn, single worker)
 - Port binding: `127.0.0.1:8080:8080` (localhost only by default)
 - Data volume: named Docker volume `vpn-dashboard-data`, mounted at `/data`
 - Database: `/data/activity.db` (`DASHBOARD_DB`)
+- Log files: `/data/logs/amnezia-tower.log` by default (`LOG_DIR`/`LOG_FILE`)
 - `clients.json` is mounted read-only at `/app/clients.json`
 - No Docker socket is mounted; server communication uses SSH from inside the
   container.
+- API documentation is served by FastAPI at `/docs`, `/redoc`, and
+  `/openapi.json` (behind Basic auth when `DASHBOARD_PASSWORD` is set).
 
 ### Useful commands
 
 ```bash
 docker compose ps
 docker compose logs -f vpn-dashboard
+docker exec amnezia-vpn-dashboard tail -f /data/logs/amnezia-tower.log
 docker compose up -d --build
 docker compose down
 curl http://127.0.0.1:8080/healthz
 ```
 
 The database, SSH passwords, Cloudflare tokens, panel-user policy data, managed
-client keys, and history stay in the named volume and are not in Git. Back up or
-export the DB outside the repository when needed.
+client keys, and history stay in the named volume and are not in Git. Logs also
+live in the volume; back up or export the DB outside the repository when needed.
 
 ## Python development and tests
 
-The Docker image is self-contained and ready to run everything the panel needs
-(Debian Python plus `openssh-client`, `sshpass`, and `qrencode`), so the host
-does not need a special Python environment to run the Docker deployment.
+The Docker image is self-contained and ready to run everything the panel needs,
+so the host does not need a special Python environment to run the Docker
+deployment.
 
 For local development/tests, each developer creates their own Python virtual
-environment (standard library only; local environment selector files and venv
-folders are git-ignored). Use whatever environment name/location you prefer and
-do not hardcode it in the repository:
+environment (local environment selector files and venv folders are git-ignored).
+Use whatever environment name/location you prefer and do not hardcode it in the
+repository:
 
 ```bash
 python3 -m venv <your-venv>
 source <your-venv>/bin/activate
-python -m unittest discover -s tests -v
+pip install -r requirements-dev.txt
+python -m pytest
 ```
+
+The tests are hermetic: they use temporary SQLite databases, FastAPI
+`TestClient` with `start_workers=False`, temporary log directories, and mocks
+for remote operations. They do not require Docker, systemd, SSH servers, or
+network access. Top-level `tests/` covers API/DI/job/lock/logging behavior;
+`backend/tests/` contains backend-layer tests ported from the legacy suite
+(activity parser/scrape, AWG/Xray/Cloudflare helpers, DB portability, tracker,
+and enforcement).
+
+For local non-Docker development you can run the API with:
+
+```bash
+DASHBOARD_DB=/tmp/tower.db LOG_DIR=/tmp/tower-logs \
+  uvicorn backend.api.app:create_app --factory --host 127.0.0.1 --port 8080
+```
+
+Run a single uvicorn worker: the background workers and job executor are
+in-process.
 
 ## Configuration
 
 All runtime settings are environment variables documented in
 [configuration reference](../reference/configuration.md). Defaults are defined
-in `app.py` and `docker-compose.yml`; override them with the shell environment
-or a local compose/env setup (do not commit secrets).
+in `backend/infrastructure/config.py` (`Settings`) and `docker-compose.yml`;
+override them with the shell environment or a local compose/env setup (do not
+commit secrets).
 
 ## Upgrade
 
@@ -77,8 +104,9 @@ git pull
 docker compose up -d --build
 ```
 
-On startup the dashboard applies idempotent SQLite schema migrations and marks
-stale background jobs as failed. Database schema versions are never lowered;
+On startup the backend applies idempotent SQLModel metadata/column migrations
+(current schema version `3`, adding `job_locks`), marks stale background jobs as
+failed, and clears stale locks. Database schema versions are never lowered;
 importing a database older than the running panel is rejected (see
 [database backup and migration](database-backup.md)).
 
@@ -88,4 +116,6 @@ importing a database older than the running panel is rejected (see
   proxy; enable `DASHBOARD_PASSWORD` if exposing beyond localhost.
 - Protect the Docker volume and exported databases; they contain SSH
   credentials and client keys.
+- Protect log files; they contain request metadata and operation logs but no
+  passwords/tokens.
 - Server-side policy files are root-only under `/opt/amnezia-tower/`.

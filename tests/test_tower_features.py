@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import sys
 import tempfile
 import time
@@ -13,24 +12,30 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import app  # noqa: E402
-import management  # noqa: E402
-from backend import enforcer_runtime, enforcement, tracker  # noqa: E402
+from backend.domain import constants as tower_constants  # noqa: E402
+from backend.domain.errors import ManagementError  # noqa: E402
+from backend.infrastructure import (  # noqa: E402
+    activity as app,
+    database as db_ops,
+    enforcement,
+    enforcer_runtime,
+    orm,
+    servers as server_ops,
+    tracker,
+)
 
 
 def _create_server(db_path: str, name: str = "Test Server") -> int:
     now = int(time.time())
-    conn = sqlite3.connect(db_path)
-    try:
-        cur = conn.execute(
-            """INSERT INTO servers (name, ssh_host, ssh_port, ssh_user, ssh_password, created_at, updated_at)
-               VALUES (?,?,?,?,?,?,?)""",
-            (name, "203.0.113.10", 22, "root", "secret", now, now),
+    with orm.session_scope(db_path) as session:
+        row = orm.Server(
+            name=name, ssh_host="203.0.113.10", ssh_port=22, ssh_user="root",
+            ssh_password="secret", created_at=now, updated_at=now,
         )
-        conn.commit()
-        return int(cur.lastrowid)
-    finally:
-        conn.close()
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return int(row.id)
 
 
 class DatabasePortabilityTests(unittest.TestCase):
@@ -43,103 +48,100 @@ class DatabasePortabilityTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_init_marks_tower_metadata(self) -> None:
-        info = management.tower_info(self.db)
+        info = db_ops.tower_info(self.db)
         self.assertEqual(info["app_id"], "amnezia-tower")
-        self.assertEqual(info["schema_version"], management.TOWER_SCHEMA_VERSION)
+        self.assertEqual(info["schema_version"], tower_constants.TOWER_SCHEMA_VERSION)
         self.assertTrue(info["compatible"])
 
     def test_export_is_valid_tower_database_with_current_version(self) -> None:
         _create_server(self.db, "Exported Server")
-        data, filename, version = management.export_tower_db(self.db)
+        data, filename, version = db_ops.export_tower_db(self.db)
         self.assertTrue(filename.startswith("amnezia-tower-v"))
-        self.assertEqual(version, management.TOWER_SCHEMA_VERSION)
+        self.assertEqual(version, tower_constants.TOWER_SCHEMA_VERSION)
         out = os.path.join(self.tmp.name, "exported.db")
         with open(out, "wb") as fh:
             fh.write(data)
-        valid = management.validate_tower_db(out, require_current=True)
+        valid = db_ops.validate_tower_db(out, require_current=True)
         self.assertEqual(valid["app_id"], "amnezia-tower")
-        conn = sqlite3.connect(out)
-        try:
-            names = [r[0] for r in conn.execute("SELECT name FROM servers").fetchall()]
-        finally:
-            conn.close()
+        with orm.session_scope(out) as session:
+            from sqlmodel import select
+            names = [r.name for r in session.exec(select(orm.Server)).all()]
         self.assertIn("Exported Server", names)
 
     def test_import_rejects_foreign_sqlite(self) -> None:
         foreign = os.path.join(self.tmp.name, "foreign.db")
-        conn = sqlite3.connect(foreign)
-        conn.execute("CREATE TABLE x (id INTEGER)")
-        conn.commit()
-        conn.close()
-        with self.assertRaises(management.ManagementError) as ctx:
-            management.validate_tower_db(foreign)
+        from sqlalchemy import Column, Integer, MetaData, Table, create_engine
+        eng = create_engine(f"sqlite:///{foreign}")
+        metadata = MetaData()
+        Table("x", metadata, Column("id", Integer, primary_key=True))
+        metadata.create_all(eng)
+        eng.dispose()
+        with self.assertRaises(ManagementError) as ctx:
+            db_ops.validate_tower_db(foreign)
         self.assertIn("not an Amnezia Tower", ctx.exception.message)
         with open(foreign, "rb") as fh:
-            with self.assertRaises(management.ManagementError):
-                management.save_import_candidate(fh.read())
+            with self.assertRaises(ManagementError):
+                db_ops.save_import_candidate(fh.read())
 
     def test_import_rejects_lower_schema_version(self) -> None:
-        data, _filename, _version = management.export_tower_db(self.db)
+        data, _filename, _version = db_ops.export_tower_db(self.db)
         lower = os.path.join(self.tmp.name, "lower.db")
         with open(lower, "wb") as fh:
             fh.write(data)
-        conn = sqlite3.connect(lower)
-        try:
-            conn.execute("UPDATE tower_meta SET value='1' WHERE key='schema_version'")
-            conn.commit()
-        finally:
-            conn.close()
-        with self.assertRaises(management.ManagementError) as ctx:
-            management.validate_tower_db(lower, require_current=True)
+        with orm.session_scope(lower) as session:
+            row = session.get(orm.TowerMeta, "schema_version")
+            assert row is not None
+            row.value = "1"
+            session.add(row)
+            session.commit()
+        with self.assertRaises(ManagementError) as ctx:
+            db_ops.validate_tower_db(lower, require_current=True)
         self.assertEqual(ctx.exception.status, 409)
         self.assertIn("lower", ctx.exception.message)
 
         target = os.path.join(self.tmp.name, "target.db")
         app.init_db(target)
         _create_server(target, "Original")
-        with self.assertRaises(management.ManagementError):
-            management.import_tower_db(lower, target)
-        names = [s["name"] for s in management.list_servers(target)]
+        with self.assertRaises(ManagementError):
+            db_ops.import_tower_db(lower, target)
+        names = [s["name"] for s in server_ops.list_servers(target)]
         self.assertEqual(names, ["Original"])
 
     def test_import_accepts_valid_tower_database_and_preserves_data(self) -> None:
         _create_server(self.db, "Imported Server")
-        data, _filename, _version = management.export_tower_db(self.db)
-        candidate = management.save_import_candidate(data)
+        data, _filename, _version = db_ops.export_tower_db(self.db)
+        candidate = db_ops.save_import_candidate(data)
         target = os.path.join(self.tmp.name, "target.db")
         app.init_db(target)
         _create_server(target, "Old Server")
         try:
-            result = management.import_tower_db(candidate, target)
+            result = db_ops.import_tower_db(candidate, target)
         finally:
-            management.cleanup_import_candidate(candidate)
+            db_ops.cleanup_import_candidate(candidate)
         self.assertTrue(result["ok"])
-        self.assertEqual(result["schema_version"], management.TOWER_SCHEMA_VERSION)
-        names = [s["name"] for s in management.list_servers(target)]
+        self.assertEqual(result["schema_version"], tower_constants.TOWER_SCHEMA_VERSION)
+        names = [s["name"] for s in server_ops.list_servers(target)]
         self.assertEqual(names, ["Imported Server"])
 
     def test_import_accepts_newer_schema_without_downgrading_version(self) -> None:
-        data, _filename, _version = management.export_tower_db(self.db)
+        data, _filename, _version = db_ops.export_tower_db(self.db)
         newer = os.path.join(self.tmp.name, "newer.db")
         with open(newer, "wb") as fh:
             fh.write(data)
-        conn = sqlite3.connect(newer)
-        try:
-            conn.execute(
-                "UPDATE tower_meta SET value=? WHERE key='schema_version'",
-                (str(management.TOWER_SCHEMA_VERSION + 5),),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-        valid = management.validate_tower_db(newer, require_current=True)
-        self.assertEqual(valid["schema_version"], management.TOWER_SCHEMA_VERSION + 5)
+        with orm.session_scope(newer) as session:
+            row = session.get(orm.TowerMeta, "schema_version")
+            assert row is not None
+            row.value = str(tower_constants.TOWER_SCHEMA_VERSION + 5)
+            session.add(row)
+            session.commit()
+        valid = db_ops.validate_tower_db(newer, require_current=True)
+        self.assertEqual(valid["schema_version"], tower_constants.TOWER_SCHEMA_VERSION + 5)
         target = os.path.join(self.tmp.name, "target.db")
         app.init_db(target)
-        management.import_tower_db(newer, target)
+        db_ops.import_tower_db(newer, target)
         self.assertEqual(
-            management.tower_info(target)["schema_version"],
-            management.TOWER_SCHEMA_VERSION + 5,
+            db_ops.tower_info(target)["schema_version"],
+            tower_constants.TOWER_SCHEMA_VERSION + 5,
         )
 
 
@@ -203,15 +205,15 @@ class TrackerTests(unittest.TestCase):
             tracker.record_sample(db, sid, metrics, ts=now - 600)
             metrics2 = dict(metrics, load1=0.9, reachable=1)
             tracker.record_sample(db, sid, metrics2, ts=now)
-            hist = management.get_server_history(db, sid, "24h")
+            hist = tracker.get_server_history(db, sid, "24h")
             self.assertEqual(hist["sample_count"], 2)
             self.assertEqual(hist["latest"]["load1"], 0.9)
             self.assertEqual(len(hist["series"]), 2)
-            servers = management.list_servers(db)
+            servers = server_ops.list_servers(db)
             self.assertEqual(servers[0]["tracker_reachable"], 1)
             self.assertEqual(servers[0]["last_seen"], now)
-            with self.assertRaises(management.ManagementError):
-                management.get_server_history(db, sid, "bad-range")
+            with self.assertRaises(ManagementError):
+                tracker.get_server_history(db, sid, "bad-range")
 
 
 class EnforcementTests(unittest.TestCase):
@@ -221,26 +223,25 @@ class EnforcementTests(unittest.TestCase):
             app.init_db(db)
             sid = _create_server(db)
             now = int(time.time())
-            conn = sqlite3.connect(db)
-            try:
-                cur = conn.execute(
-                    """INSERT INTO panel_users (name, enabled, expires_at, data_limit_bytes, speed_limit_kbps, created_at, updated_at)
-                       VALUES ('alice', 1, ?, 1073741824, 5000, ?, ?)""",
-                    (now + 3600, now, now),
+            with orm.session_scope(db) as session:
+                user = orm.PanelUser(
+                    name="alice", enabled=1, expires_at=now + 3600,
+                    data_limit_bytes=1073741824, speed_limit_kbps=5000,
+                    created_at=now, updated_at=now,
                 )
-                uid = int(cur.lastrowid)
-                conn.execute(
-                    """INSERT INTO panel_user_services (user_id, server_id, service, credential_json, created_at, updated_at)
-                       VALUES (?,?,?,?,?,?)""",
-                    (uid, sid, "awg", json.dumps({"active": True, "client_id": "PUB1", "allowed_ip": "10.8.1.2"}), now, now),
-                )
-                conn.execute(
-                    "INSERT INTO managed_clients (server_id, client_id, name, allowed_ip, private_key, psk, created_at) VALUES (?,?,?,?,?,?,?)",
-                    (sid, "PUB1", "alice", "10.8.1.2", "priv", "PSK1", now),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+                session.add(user)
+                session.flush()
+                uid = int(user.id)
+                session.add(orm.PanelUserService(
+                    user_id=uid, server_id=sid, service="awg",
+                    credential_json=json.dumps({"active": True, "client_id": "PUB1", "allowed_ip": "10.8.1.2"}),
+                    created_at=now, updated_at=now,
+                ))
+                session.add(orm.ManagedClient(
+                    server_id=sid, client_id="PUB1", name="alice", allowed_ip="10.8.1.2",
+                    private_key="priv", psk="PSK1", created_at=now,
+                ))
+                session.commit()
             policy = enforcement.build_server_policy(db, sid)
             self.assertEqual(policy["app_id"], "amnezia-tower")
             self.assertEqual(len(policy["users"]), 1)

@@ -19,7 +19,9 @@ Protocol switcher: **AmneziaWG** / **Xray**.
   reset/created to generate a new config.
 - Reset: new AWG keys or a new Xray UUID (old config stops working).
 - Rename/Delete: updates `awg0.conf`/`server.json` and `clientsTable`.
-- All server/user-mutating actions run as background jobs with target locks.
+- All server/user-mutating actions run as background jobs with multi-entity
+  locks (server + protocol service; config generation also locks the config
+  key).
 
 ## Unified panel users
 
@@ -39,7 +41,11 @@ Fields:
 
 ### Sync flow
 
-Create/update/delete operations start background `user` jobs:
+Create/update/delete operations start background `user` jobs through the
+application `JobService`. Jobs hold the `user:<id>` lock plus `server:<sid>` and
+`service:<sid>:awg|xray` locks for each remote assignment so server/service work
+cannot race the account sync. Request bodies are validated by Pydantic
+(`PanelUserCreate`/`PanelUserUpdate`):
 
 - **Allowed** (`enabled`, not expired, usage under limit):
   - AWG/Xray assignment with no active credential -> creates a real account on
@@ -58,8 +64,8 @@ Create/update/delete operations start background `user` jobs:
 - Config button starts a `config` job to produce AWG/Xray config or Telegram
   links for an active assignment.
 
-A tower-side quota worker runs every 60 seconds and starts sync jobs when
-blocked/allowed state or assignments diverge.
+A tower-side quota worker runs every `QUOTA_INTERVAL` seconds (default 60) and
+starts sync jobs when blocked/allowed state or assignments diverge.
 
 ### Server-side offline enforcement
 

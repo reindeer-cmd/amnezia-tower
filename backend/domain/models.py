@@ -1,0 +1,321 @@
+"""Pydantic request/response and background-action models."""
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Protocol = Literal["awg", "xray"]
+ServiceId = Literal["awg", "xray", "cloudflare", "dns", "telegram_mt", "telegram_web"]
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ApiModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+# ---------------------------------------------------------------------------
+# Jobs and locking
+# ---------------------------------------------------------------------------
+
+
+class LockTarget(BaseModel):
+    target_type: str
+    target_key: str
+
+
+class JobSpec(StrictModel):
+    kind: str
+    action: str
+    target_type: str
+    target_key: str
+    locks: list[LockTarget] = Field(default_factory=list)
+    exclusive: bool = False
+
+
+class JobModel(ApiModel):
+    id: int
+    kind: str
+    target_type: str
+    target_key: str
+    target: str
+    action: str
+    status: str
+    progress: int
+    message: str = ""
+    error: str | None = None
+    created_at: int = 0
+    started_at: int | None = None
+    finished_at: int | None = None
+    has_result: bool = False
+    result: Any | None = None
+    locks: list[LockTarget] = Field(default_factory=list)
+
+
+class JobEnvelope(ApiModel):
+    job: JobModel
+
+
+class JobListEnvelope(ApiModel):
+    jobs: list[JobModel]
+
+
+class EntityJobEnvelope(JobEnvelope):
+    user: dict[str, Any] | None = None
+
+
+# ---------------------------------------------------------------------------
+# Servers
+# ---------------------------------------------------------------------------
+
+
+class ServerCreate(StrictModel):
+    name: str
+    ssh_host: str
+    ssh_port: int = Field(default=22, ge=1, le=65535)
+    ssh_user: str
+    ssh_password: str = ""
+    container: str = "amnezia-awg2"
+    client_endpoint_host: str | None = None
+    client_endpoint_port: int | None = Field(default=None, ge=1, le=65535)
+    client_dns: str = "1.1.1.1, 8.8.8.8"
+    xray_container: str = "amnezia-xray"
+    xray_client_endpoint_host: str | None = None
+    xray_client_endpoint_port: int | None = Field(default=None, ge=1, le=65535)
+
+
+class ServerUpdate(StrictModel):
+    name: str | None = None
+    ssh_host: str | None = None
+    ssh_port: int | None = Field(default=None, ge=1, le=65535)
+    ssh_user: str | None = None
+    ssh_password: str | None = None
+    container: str | None = None
+    client_endpoint_host: str | None = None
+    client_endpoint_port: int | None = Field(default=None, ge=1, le=65535)
+    client_dns: str | None = None
+    xray_container: str | None = None
+    xray_client_endpoint_host: str | None = None
+    xray_client_endpoint_port: int | None = Field(default=None, ge=1, le=65535)
+
+
+class ServerInstallRequest(StrictModel):
+    port: int | None = Field(default=None, ge=1, le=65535)
+    subnet: str = "10.8.1.0/24"
+
+
+class ServerProvisionRequest(StrictModel):
+    services: list[ServiceId] | None = None
+    deploy_cloudflare: bool = False
+
+
+class RawUserCreateRequest(StrictModel):
+    name: str
+    protocol: Protocol = "awg"
+
+
+class RawUserClientRequest(StrictModel):
+    client_id: str
+    protocol: Protocol = "awg"
+
+
+class RawUserRenameRequest(RawUserClientRequest):
+    name: str
+
+
+# ---------------------------------------------------------------------------
+# Services / Cloudflare
+# ---------------------------------------------------------------------------
+
+
+class ServiceConfigUpdate(StrictModel):
+    # Cloudflare
+    enabled: bool | None = None
+    api_token: str | None = None
+    clear_token: bool | None = None
+    account_id: str | None = None
+    worker_name: str | None = None
+    worker_host: str | None = None
+    worker_edge_ip: str | None = None
+    ws_path: str | None = None
+    origin_host: str | None = None
+    origin_port: int | None = None
+    # DNS
+    container: str | None = None
+    # Telegram MTProxy
+    port: int | None = None
+    transport_mode: str | None = None
+    tls_domain: str | None = None
+    public_host: str | None = None
+    tag: str | None = None
+    workers_mode: str | None = None
+    workers: int | str | None = None
+    secret: str | None = None
+    regenerate_secret: bool | None = None
+    # Telegram Web proxy
+    hostname: str | None = None
+    acme_email: str | None = None
+    carrier_mode: str | None = None
+    http_port: int | None = None
+    https_port: int | None = None
+
+
+class CloudflareConfigUpdate(StrictModel):
+    enabled: bool | None = None
+    api_token: str | None = None
+    clear_token: bool | None = None
+    account_id: str | None = None
+    worker_name: str | None = None
+    worker_host: str | None = None
+    worker_edge_ip: str | None = None
+    ws_path: str | None = None
+    origin_host: str | None = None
+    origin_port: int | None = None
+
+
+class CloudflareDeployRequest(StrictModel):
+    server_id: int | None = None
+
+
+# ---------------------------------------------------------------------------
+# Unified panel users
+# ---------------------------------------------------------------------------
+
+
+class PanelAssignmentIn(StrictModel):
+    server_id: int
+    services: list[str] | None = None
+    service: str | None = None
+
+
+class PanelUserCreate(StrictModel):
+    name: str
+    note: str = ""
+    enabled: bool = True
+    expires_at: int | float | str | None = None
+    data_limit_bytes: int | float | str | None = None
+    data_limit_gb: int | float | str | None = None
+    speed_limit_kbps: int | float | str | None = None
+    speed_limit_mbps: int | float | str | None = None
+    assignments: list[PanelAssignmentIn] = Field(default_factory=list)
+
+
+class PanelUserUpdate(StrictModel):
+    name: str | None = None
+    note: str | None = None
+    enabled: bool | None = None
+    expires_at: int | float | str | None = None
+    data_limit_bytes: int | float | str | None = None
+    data_limit_gb: int | float | str | None = None
+    speed_limit_kbps: int | float | str | None = None
+    speed_limit_mbps: int | float | str | None = None
+    assignments: list[PanelAssignmentIn] | None = None
+
+
+class PanelUserConfigRequest(StrictModel):
+    server_id: int
+    service: str
+
+
+# ---------------------------------------------------------------------------
+# Generic response envelopes
+# ---------------------------------------------------------------------------
+
+
+class HealthResponse(ApiModel):
+    ok: bool
+
+
+class ServerListEnvelope(ApiModel):
+    servers: list[dict[str, Any]]
+
+
+class ServerEnvelope(ApiModel):
+    server: dict[str, Any]
+    probe: dict[str, Any] | None = None
+
+
+class ServerDetailEnvelope(ApiModel):
+    detail: dict[str, Any]
+
+
+class ServersEnvelope(ApiModel):
+    service: str
+    config: dict[str, Any]
+    services: dict[str, Any]
+
+
+class RawUserListEnvelope(ApiModel):
+    protocol: str
+    users: list[dict[str, Any]]
+
+
+class PanelUserListEnvelope(ApiModel):
+    users: list[dict[str, Any]]
+
+
+class PanelUserEnvelope(ApiModel):
+    user: dict[str, Any]
+
+
+class DatabaseInfo(ApiModel):
+    app_id: str
+    schema_version: int
+    current_schema_version: int
+    compatible: bool
+    filename: str | None = None
+
+
+class DatabaseEnvelope(ApiModel):
+    database: DatabaseInfo
+
+
+class CloudflareEnvelope(ApiModel):
+    cloudflare: dict[str, Any]
+
+
+class ErrorResponse(ApiModel):
+    error: str
+
+
+__all__ = [
+    "Protocol",
+    "ServiceId",
+    "StrictModel",
+    "ApiModel",
+    "LockTarget",
+    "JobSpec",
+    "JobModel",
+    "JobEnvelope",
+    "JobListEnvelope",
+    "EntityJobEnvelope",
+    "ServerCreate",
+    "ServerUpdate",
+    "ServerInstallRequest",
+    "ServerProvisionRequest",
+    "RawUserCreateRequest",
+    "RawUserClientRequest",
+    "RawUserRenameRequest",
+    "ServiceConfigUpdate",
+    "CloudflareConfigUpdate",
+    "CloudflareDeployRequest",
+    "PanelAssignmentIn",
+    "PanelUserCreate",
+    "PanelUserUpdate",
+    "PanelUserConfigRequest",
+    "HealthResponse",
+    "ServerListEnvelope",
+    "ServerEnvelope",
+    "ServerDetailEnvelope",
+    "ServersEnvelope",
+    "RawUserListEnvelope",
+    "PanelUserListEnvelope",
+    "PanelUserEnvelope",
+    "DatabaseInfo",
+    "DatabaseEnvelope",
+    "CloudflareEnvelope",
+    "ErrorResponse",
+]

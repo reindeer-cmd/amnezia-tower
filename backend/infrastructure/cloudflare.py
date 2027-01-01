@@ -1,7 +1,10 @@
 from __future__ import annotations
-import base64, datetime, json, os, re, secrets, sqlite3, struct, subprocess, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
+import base64, datetime, json, os, re, secrets, struct, subprocess, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 from typing import Any
+from sqlmodel import select
+
 from . import core as _core
+from . import orm
 for _k, _v in vars(_core).items():
     if not _k.startswith("__"):
         globals()[_k] = _v
@@ -21,33 +24,33 @@ def _cloudflare_defaults() -> dict[str, Any]:
 
 
 def _cloudflare_global(db_path: str) -> dict[str, Any]:
-    conn = _connect(db_path)
-    try:
-        conn.execute("INSERT OR IGNORE INTO cloudflare_settings (id) VALUES (1)")
-        row = conn.execute("SELECT * FROM cloudflare_settings WHERE id=1").fetchone()
-        conn.commit()
-        return dict(row) if row is not None else _cloudflare_defaults()
-    finally:
-        conn.close()
+    with orm.session_scope(db_path) as session:
+        row = session.get(orm.CloudflareSetting, 1)
+        if row is None:
+            row = orm.CloudflareSetting(id=1)
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+        return orm.row_dict(row)
 
 
 def _cloudflare_internal(db_path: str, server_id: int | None = None) -> dict[str, Any]:
     if server_id is None:
         return _cloudflare_global(db_path)
     defaults = _cloudflare_defaults()
-    conn = _connect(db_path)
-    try:
-        row = conn.execute(
-            "SELECT config_json FROM server_services WHERE server_id=? AND service='cloudflare'",
-            (int(server_id),),
-        ).fetchone()
-        first = conn.execute("SELECT id FROM servers ORDER BY id LIMIT 1").fetchone()
-        first_id = int(first["id"]) if first is not None else None
-    finally:
-        conn.close()
+    with orm.session_scope(db_path) as session:
+        row = session.exec(
+            select(orm.ServerService).where(
+                orm.ServerService.server_id == int(server_id),
+                orm.ServerService.service == "cloudflare",
+            )
+        ).first()
+        first = session.exec(select(orm.Server.id).order_by(orm.Server.id).limit(1)).first()
+        first_id = int(first) if first is not None else None
+        cfg_raw = row.config_json if row is not None else None
     if row is not None:
         try:
-            cfg = json.loads(row["config_json"] or "{}")
+            cfg = json.loads(cfg_raw or "{}")
         except Exception:
             cfg = {}
         if not isinstance(cfg, dict):
@@ -141,18 +144,22 @@ def update_cloudflare(db_path: str, data: dict[str, Any], server_id: int | None 
         raise ManagementError("Invalid WebSocket path")
     now = int(time.time())
     if server_id is None:
-        conn = _connect(db_path)
-        try:
-            conn.execute(
-                """UPDATE cloudflare_settings SET enabled=?, api_token=?, account_id=?, worker_name=?,
-                   worker_host=?, worker_edge_ip=?, ws_path=?, origin_host=?, origin_port=?, updated_at=?
-                   WHERE id=1""",
-                (1 if enabled else 0, token, account_id, worker_name, worker_host, worker_edge_ip,
-                 ws_path, origin_host, origin_port, now),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        with orm.session_scope(db_path) as session:
+            row = session.get(orm.CloudflareSetting, 1)
+            if row is None:
+                row = orm.CloudflareSetting(id=1)
+            row.enabled = 1 if enabled else 0
+            row.api_token = token
+            row.account_id = account_id
+            row.worker_name = worker_name
+            row.worker_host = worker_host
+            row.worker_edge_ip = worker_edge_ip
+            row.ws_path = ws_path
+            row.origin_host = origin_host
+            row.origin_port = origin_port
+            row.updated_at = now
+            session.add(row)
+            session.commit()
     else:
         cfg = {
             "enabled": 1 if enabled else 0,
@@ -331,26 +338,20 @@ def _cloudflare_sync_if_enabled(db_path: str, server: dict[str, Any]) -> dict[st
     return cf
 
 def _cloudflare_update_internal(db_path: str, server_id: int | None = None, **fields: Any) -> None:
-    if not fields:
-        return
-    allowed = {"account_id", "worker_host", "origin_host", "worker_edge_ip", "ws_path", "origin_port"}
-    clean = {k: v for k, v in fields.items() if k in allowed and v is not None}
+    clean = {k: v for k, v in fields.items() if v is not None}
     if not clean:
         return
     if server_id is None:
-        cols = []
-        vals: list[Any] = []
-        for k, v in clean.items():
-            cols.append(f"{k}=?")
-            vals.append(v)
-        vals.append(int(time.time()))
-        vals.append(1)
-        conn = _connect(db_path)
-        try:
-            conn.execute(f"UPDATE cloudflare_settings SET {', '.join(cols)}, updated_at=? WHERE id=?", vals)
-            conn.commit()
-        finally:
-            conn.close()
+        with orm.session_scope(db_path) as session:
+            row = session.get(orm.CloudflareSetting, 1)
+            if row is None:
+                row = orm.CloudflareSetting(id=1)
+                session.add(row)
+            for key, value in clean.items():
+                if hasattr(row, key):
+                    setattr(row, key, value)
+            row.updated_at = int(time.time())
+            session.commit()
         return
     cf = _cloudflare_internal(db_path, int(server_id))
     cf.update(clean)

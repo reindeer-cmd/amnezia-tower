@@ -11,10 +11,15 @@ import threading
 import time
 from typing import Any
 
+from sqlalchemy import delete
+from sqlalchemy.exc import SQLAlchemyError
+from sqlmodel import select
+
 from . import core as _core
 from . import jobs as _jobs
 from . import services as _services
 from . import enforcement as _enforcement
+from . import orm
 for _k, _v in vars(_core).items():
     if not _k.startswith("__"):
         globals()[_k] = _v
@@ -29,12 +34,9 @@ _QUOTA_STOP = threading.Event()
 
 
 def _servers_map(db_path: str) -> dict[int, str]:
-    conn = _connect(db_path)
-    try:
-        rows = conn.execute("SELECT id, name FROM servers").fetchall()
-        return {int(r["id"]): str(r["name"]) for r in rows}
-    finally:
-        conn.close()
+    with orm.session_scope(db_path) as session:
+        rows = session.exec(select(orm.Server)).all()
+        return {int(r.id): str(r.name) for r in rows}
 
 
 def _parse_expires(value: Any) -> int | None:
@@ -123,55 +125,53 @@ def _credential(row: Any) -> dict[str, Any]:
 
 
 def _assignment_rows(db_path: str, user_id: int) -> list[dict[str, Any]]:
-    conn = _connect(db_path)
-    try:
-        rows = conn.execute(
-            "SELECT * FROM panel_user_services WHERE user_id=? ORDER BY server_id, service",
-            (int(user_id),),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
+    with orm.session_scope(db_path) as session:
+        rows = session.exec(
+            select(orm.PanelUserService)
+            .where(orm.PanelUserService.user_id == int(user_id))
+            .order_by(orm.PanelUserService.server_id, orm.PanelUserService.service)
+        ).all()
+        return [orm.row_dict(r) for r in rows]
 
 
 def _save_credential(db_path: str, user_id: int, server_id: int, service: str, cred: dict[str, Any]) -> None:
-    conn = _connect(db_path)
-    try:
-        conn.execute(
-            "UPDATE panel_user_services SET credential_json=?, updated_at=? WHERE user_id=? AND server_id=? AND service=?",
-            (json.dumps(cred, separators=(",", ":")), int(time.time()), int(user_id), int(server_id), service),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    with orm.session_scope(db_path) as session:
+        row = session.exec(
+            select(orm.PanelUserService).where(
+                orm.PanelUserService.user_id == int(user_id),
+                orm.PanelUserService.server_id == int(server_id),
+                orm.PanelUserService.service == service,
+            )
+        ).first()
+        if row is not None:
+            row.credential_json = json.dumps(cred, separators=(",", ":"))
+            row.updated_at = int(time.time())
+            session.add(row)
+            session.commit()
 
 
 def _usage_bytes(db_path: str, user_id: int) -> int:
     """Best-effort usage for panel user from AWG activity counters (Xray not tracked yet)."""
-    conn = _connect(db_path)
-    try:
-        rows = conn.execute(
-            "SELECT credential_json FROM panel_user_services WHERE user_id=? AND service='awg'",
-            (int(user_id),),
-        ).fetchall()
+    with orm.session_scope(db_path) as session:
+        rows = session.exec(
+            select(orm.PanelUserService).where(
+                orm.PanelUserService.user_id == int(user_id),
+                orm.PanelUserService.service == "awg",
+            )
+        ).all()
         total = 0
         for row in rows:
-            cred = _credential(row)
+            cred = _credential(orm.row_dict(row))
             cid = str(cred.get("client_id") or "")
             if not cid:
                 continue
             try:
-                peer = conn.execute(
-                    "SELECT last_rx, last_tx FROM peers WHERE public_key=?",
-                    (cid,),
-                ).fetchone()
-            except sqlite3.Error:
+                peer = session.get(orm.Peer, cid)
+            except SQLAlchemyError:
                 peer = None
             if peer is not None:
-                total += int(peer["last_rx"] or 0) + int(peer["last_tx"] or 0)
+                total += int(peer.last_rx or 0) + int(peer.last_tx or 0)
         return total
-    finally:
-        conn.close()
 
 
 def _effective_block_reason(row: dict[str, Any], usage: int) -> str | None:
@@ -194,7 +194,6 @@ def _public_user(db_path: str, row: dict[str, Any], jobs_map: dict[int, dict[str
     block = _effective_block_reason(row, usage)
     uid_str = str(uid)
     active_job = _jobs.active_job(db_path, "user", uid_str)
-    # config jobs don't lock the user, just report them per assignment
     config_jobs = []
     all_jobs = jobs_map if jobs_map is not None else {}
     for j in all_jobs.values():
@@ -251,24 +250,22 @@ def _job_map(db_path: str) -> dict[int, dict[str, Any]]:
 
 
 def list_panel_users(db_path: str) -> list[dict[str, Any]]:
-    conn = _connect(db_path)
-    try:
-        rows = conn.execute("SELECT * FROM panel_users ORDER BY name COLLATE NOCASE, id").fetchall()
-        jm = _job_map(db_path)
-        return [_public_user(db_path, dict(r), jm) for r in rows]
-    finally:
-        conn.close()
+    with orm.session_scope(db_path) as session:
+        rows = session.exec(
+            select(orm.PanelUser).order_by(orm.PanelUser.name, orm.PanelUser.id)
+        ).all()
+        user_rows = [orm.row_dict(r) for r in rows]
+    jm = _job_map(db_path)
+    return [_public_user(db_path, r, jm) for r in user_rows]
 
 
 def get_panel_user(db_path: str, user_id: int) -> dict[str, Any]:
-    conn = _connect(db_path)
-    try:
-        row = conn.execute("SELECT * FROM panel_users WHERE id=?", (int(user_id),)).fetchone()
+    with orm.session_scope(db_path) as session:
+        row = session.get(orm.PanelUser, int(user_id))
         if row is None:
             raise ManagementError("User not found", 404)
-        return _public_user(db_path, dict(row), _job_map(db_path))
-    finally:
-        conn.close()
+        user_row = orm.row_dict(row)
+    return _public_user(db_path, user_row, _job_map(db_path))
 
 
 def _validate_user_fields(db_path: str, data: dict[str, Any], existing: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -290,29 +287,24 @@ def _validate_user_fields(db_path: str, data: dict[str, Any], existing: dict[str
 
 
 def _replace_assignments(db_path: str, user_id: int, desired: list[tuple[int, str]]) -> None:
-    conn = _connect(db_path)
-    try:
-        current = {(_r["server_id"], _r["service"]): _r["credential_json"]
-                   for _r in conn.execute(
-                       "SELECT server_id, service, credential_json FROM panel_user_services WHERE user_id=?",
-                       (int(user_id),),
-                   ).fetchall()}
+    with orm.session_scope(db_path) as session:
+        current_rows = session.exec(
+            select(orm.PanelUserService).where(orm.PanelUserService.user_id == int(user_id))
+        ).all()
+        current = {(int(r.server_id), r.service): r for r in current_rows}
         keep = set(desired)
-        for (sid, svc), _ in list(current.items()):
-            if (int(sid), svc) not in keep:
-                conn.execute("DELETE FROM panel_user_services WHERE user_id=? AND server_id=? AND service=?",
-                             (int(user_id), int(sid), svc))
+        for key, row in list(current.items()):
+            if key not in keep:
+                session.delete(row)
         now = int(time.time())
         for sid, svc in desired:
             if (sid, svc) in current:
                 continue
-            conn.execute(
-                "INSERT INTO panel_user_services (user_id, server_id, service, credential_json, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                (int(user_id), int(sid), svc, "{}", now, now),
-            )
-        conn.commit()
-    finally:
-        conn.close()
+            session.add(orm.PanelUserService(
+                user_id=int(user_id), server_id=int(sid), service=svc,
+                credential_json="{}", created_at=now, updated_at=now,
+            ))
+        session.commit()
 
 
 def _remove_account(db_path: str, server_id: int, service: str, cred: dict[str, Any]) -> None:
@@ -338,7 +330,6 @@ def _ensure_account(db_path: str, user: dict[str, Any], server_id: int, service:
             "active": True,
             "status": "active",
         }
-    # Telegram proxies are shared/static server services: assignment just grants access
     if service in ("telegram_mt", "telegram_web"):
         return {"active": True, "status": "active", "shared": True}
     raise ManagementError("Unknown service " + service)
@@ -364,13 +355,12 @@ def _sync_job_runner(db_path: str, user_id: int, action: str):
                     cred.pop("allowed_ip", None)
                     _save_credential(db_path, user_id, int(row["server_id"]), row["service"], cred)
             policy_sids = sorted({int(r["server_id"]) for r in rows if r["service"] in ("awg", "xray")})
-            conn = _connect(db_path)
-            try:
-                conn.execute("DELETE FROM panel_user_services WHERE user_id=?", (int(user_id),))
-                conn.execute("DELETE FROM panel_users WHERE id=?", (int(user_id),))
-                conn.commit()
-            finally:
-                conn.close()
+            with orm.session_scope(db_path) as session:
+                session.execute(delete(orm.PanelUserService).where(orm.PanelUserService.user_id == int(user_id)))
+                row = session.get(orm.PanelUser, int(user_id))
+                if row is not None:
+                    session.delete(row)
+                session.commit()
             if policy_sids:
                 ctx.update(95, "Syncing policies after delete…")
                 sync = _enforcement.sync_policies_for_servers(db_path, policy_sids)
@@ -380,14 +370,11 @@ def _sync_job_runner(db_path: str, user_id: int, action: str):
             if errors:
                 raise ManagementError("Delete completed with errors: " + "; ".join(errors))
             return {"deleted": True, "user_id": user_id}
-        conn = _connect(db_path)
-        try:
-            row = conn.execute("SELECT * FROM panel_users WHERE id=?", (int(user_id),)).fetchone()
+        with orm.session_scope(db_path) as session:
+            row = session.get(orm.PanelUser, int(user_id))
             if row is None:
                 raise ManagementError("User not found", 404)
-            user = dict(row)
-        finally:
-            conn.close()
+            user = orm.row_dict(row)
         usage = _usage_bytes(db_path, user_id)
         block = _effective_block_reason(user, usage)
         rows = _assignment_rows(db_path, user_id)
@@ -436,6 +423,11 @@ def _sync_job_runner(db_path: str, user_id: int, action: str):
     return runner
 
 
+def make_sync_job_runner(db_path: str, user_id: int, action: str):
+    """Build the runner used by the application job service for user syncs."""
+    return _sync_job_runner(db_path, int(user_id), action)
+
+
 def _start_user_sync_job(db_path: str, user_id: int, action: str) -> dict[str, Any]:
     return _jobs.start_job(
         db_path, target_type="user", target_key=str(user_id), action=action, kind="user",
@@ -443,78 +435,90 @@ def _start_user_sync_job(db_path: str, user_id: int, action: str) -> dict[str, A
     )
 
 
-def create_panel_user(db_path: str, data: dict[str, Any]) -> dict[str, Any]:
+def create_panel_user(db_path: str, data: dict[str, Any], *, submit_job: bool = True) -> dict[str, Any]:
     fields = _validate_user_fields(db_path, data)
     desired = _normalize_assignments(db_path, data.get("assignments") or [])
     now = int(time.time())
-    conn = _connect(db_path)
-    try:
-        exists = conn.execute("SELECT id FROM panel_users WHERE name=?", (fields["name"],)).fetchone()
+    with orm.session_scope(db_path) as session:
+        exists = session.exec(select(orm.PanelUser).where(orm.PanelUser.name == fields["name"])).first()
         if exists:
             raise ManagementError("A user with this name already exists", 409)
-        cur = conn.execute(
-            """INSERT INTO panel_users (name, note, enabled, expires_at, data_limit_bytes, speed_limit_kbps, created_at, updated_at)
-               VALUES (?,?,?,?,?,?,?,?)""",
-            (fields["name"], fields["note"], fields["enabled"], fields["expires_at"],
-             fields["data_limit_bytes"], fields["speed_limit_kbps"], now, now),
+        row = orm.PanelUser(
+            name=fields["name"], note=fields["note"], enabled=fields["enabled"],
+            expires_at=fields["expires_at"], data_limit_bytes=fields["data_limit_bytes"],
+            speed_limit_kbps=fields["speed_limit_kbps"], created_at=now, updated_at=now,
         )
-        user_id = int(cur.lastrowid)
-        conn.commit()
-    finally:
-        conn.close()
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        user_id = int(row.id)
     _replace_assignments(db_path, user_id, desired)
+    if not submit_job:
+        return {"user": get_panel_user(db_path, user_id), "user_id": user_id}
     job = _start_user_sync_job(db_path, user_id, "create")
     return {"user": get_panel_user(db_path, user_id), "job": job}
 
 
-def update_panel_user(db_path: str, user_id: int, data: dict[str, Any]) -> dict[str, Any]:
+def update_panel_user(db_path: str, user_id: int, data: dict[str, Any], *, submit_job: bool = True) -> dict[str, Any]:
     _jobs.check_locked(db_path, "user", str(user_id))
-    conn = _connect(db_path)
-    try:
-        row = conn.execute("SELECT * FROM panel_users WHERE id=?", (int(user_id),)).fetchone()
+    with orm.session_scope(db_path) as session:
+        row = session.get(orm.PanelUser, int(user_id))
         if row is None:
             raise ManagementError("User not found", 404)
-        existing = dict(row)
-    finally:
-        conn.close()
+        existing = orm.row_dict(row)
     fields = _validate_user_fields(db_path, data, existing)
     if fields["name"] != existing["name"]:
-        conn = _connect(db_path)
-        try:
-            dup = conn.execute("SELECT id FROM panel_users WHERE name=? AND id<>?", (fields["name"], int(user_id))).fetchone()
+        with orm.session_scope(db_path) as session:
+            dup = session.exec(
+                select(orm.PanelUser).where(
+                    orm.PanelUser.name == fields["name"],
+                    orm.PanelUser.id != int(user_id),
+                )
+            ).first()
             if dup:
                 raise ManagementError("A user with this name already exists", 409)
-        finally:
-            conn.close()
-    conn = _connect(db_path)
-    try:
-        conn.execute(
-            """UPDATE panel_users SET name=?, note=?, enabled=?, expires_at=?, data_limit_bytes=?, speed_limit_kbps=?, updated_at=?
-               WHERE id=?""",
-            (fields["name"], fields["note"], fields["enabled"], fields["expires_at"],
-             fields["data_limit_bytes"], fields["speed_limit_kbps"], int(time.time()), int(user_id)),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    with orm.session_scope(db_path) as session:
+        row = session.get(orm.PanelUser, int(user_id))
+        if row is None:
+            raise ManagementError("User not found", 404)
+        row.name = fields["name"]
+        row.note = fields["note"]
+        row.enabled = fields["enabled"]
+        row.expires_at = fields["expires_at"]
+        row.data_limit_bytes = fields["data_limit_bytes"]
+        row.speed_limit_kbps = fields["speed_limit_kbps"]
+        row.updated_at = int(time.time())
+        session.add(row)
+        session.commit()
     if "assignments" in data:
         desired = _normalize_assignments(db_path, data.get("assignments") or [])
         _replace_assignments(db_path, user_id, desired)
+    if not submit_job:
+        return {"user": get_panel_user(db_path, user_id)}
     job = _start_user_sync_job(db_path, user_id, "update")
     return {"user": get_panel_user(db_path, user_id), "job": job}
 
 
-def delete_panel_user(db_path: str, user_id: int) -> dict[str, Any]:
+def delete_panel_user(db_path: str, user_id: int, *, submit_job: bool = True) -> dict[str, Any]:
     _jobs.check_locked(db_path, "user", str(user_id))
-    conn = _connect(db_path)
-    try:
-        row = conn.execute("SELECT id FROM panel_users WHERE id=?", (int(user_id),)).fetchone()
+    with orm.session_scope(db_path) as session:
+        row = session.get(orm.PanelUser, int(user_id))
         if row is None:
             raise ManagementError("User not found", 404)
-    finally:
-        conn.close()
+    if not submit_job:
+        return {"user_id": int(user_id)}
     job = _start_user_sync_job(db_path, user_id, "delete")
     return {"job": job}
+
+
+def remove_panel_user_record(db_path: str, user_id: int) -> None:
+    """Remove panel-user rows without touching server accounts (create rollback)."""
+    with orm.session_scope(db_path) as session:
+        session.execute(delete(orm.PanelUserService).where(orm.PanelUserService.user_id == int(user_id)))
+        row = session.get(orm.PanelUser, int(user_id))
+        if row is not None:
+            session.delete(row)
+        session.commit()
 
 
 def _config_job_runner(db_path: str, user_id: int, server_id: int, service: str):
@@ -544,6 +548,10 @@ def _config_job_runner(db_path: str, user_id: int, server_id: int, service: str)
     return runner
 
 
+def make_config_job_runner(db_path: str, user_id: int, server_id: int, service: str):
+    return _config_job_runner(db_path, int(user_id), int(server_id), service)
+
+
 def get_panel_user_config_job(db_path: str, user_id: int, server_id: int, service: str) -> dict[str, Any]:
     service = str(service or "").lower()
     if service not in PANEL_SERVICES:
@@ -559,11 +567,8 @@ def get_panel_user_config_job(db_path: str, user_id: int, server_id: int, servic
 def reconcile_panel_users(db_path: str) -> None:
     """Periodic check: if a user is disabled/expired/over data limit (or re-enabled),
     start a sync job to add/remove their service accounts. Never duplicates active jobs."""
-    conn = _connect(db_path)
-    try:
-        users = [dict(r) for r in conn.execute("SELECT * FROM panel_users").fetchall()]
-    finally:
-        conn.close()
+    with orm.session_scope(db_path) as session:
+        users = [orm.row_dict(r) for r in session.exec(select(orm.PanelUser)).all()]
     for user in users:
         uid = int(user["id"])
         if _jobs.active_job(db_path, "user", str(uid)):
@@ -574,7 +579,6 @@ def reconcile_panel_users(db_path: str) -> None:
         if not rows:
             continue
         should_active = block is None
-        # compare active flags; pending/error rows in active state should also get synced
         needs = False
         for a in rows:
             cred = _credential(a)

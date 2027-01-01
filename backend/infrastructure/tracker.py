@@ -13,7 +13,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
+from sqlalchemy import delete, func
+from sqlmodel import select
+
 from . import core as _core
+from . import orm
 for _k, _v in vars(_core).items():
     if not _k.startswith("__"):
         globals()[_k] = _v
@@ -271,58 +275,52 @@ def _collect_one(server: dict[str, Any], now: int) -> dict[str, Any]:
 def record_sample(db_path: str, server_id: int, metrics: dict[str, Any], ts: int | None = None,
                   retention_days: int | None = None) -> int:
     now = int(ts or time.time())
-    conn = _connect(db_path)
-    try:
-        cur = conn.execute(
-            """INSERT INTO server_history
-               (server_id, ts, reachable, latency_ms, hostname, os_name, uptime_s,
-                load1, load5, load15, cpu_count, mem_total, mem_used, disk_total, disk_used,
-                net_rx, net_tx, docker_running, docker_total, awg_peers, awg_online,
-                awg_rx, awg_tx, xray_clients, services_json, enforcer_json, error)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (
-                int(server_id), now, int(metrics.get("reachable") or 0),
-                metrics.get("latency_ms"), metrics.get("hostname") or "", metrics.get("os_name") or "",
-                metrics.get("uptime_s"), metrics.get("load1"), metrics.get("load5"), metrics.get("load15"),
-                metrics.get("cpu_count") or 0, metrics.get("mem_total"), metrics.get("mem_used"),
-                metrics.get("disk_total"), metrics.get("disk_used"),
-                metrics.get("net_rx") or 0, metrics.get("net_tx") or 0,
-                metrics.get("docker_running") or 0, metrics.get("docker_total") or 0,
-                metrics.get("awg_peers") or 0, metrics.get("awg_online") or 0,
-                metrics.get("awg_rx") or 0, metrics.get("awg_tx") or 0,
-                metrics.get("xray_clients") or 0,
-                metrics.get("services_json") or "{}",
-                metrics.get("enforcer_json") or "{}",
-                metrics.get("error"),
-            ),
+    with orm.session_scope(db_path) as session:
+        row = orm.ServerHistory(
+            server_id=int(server_id), ts=now,
+            reachable=int(metrics.get("reachable") or 0),
+            latency_ms=metrics.get("latency_ms"),
+            hostname=metrics.get("hostname") or "",
+            os_name=metrics.get("os_name") or "",
+            uptime_s=metrics.get("uptime_s"),
+            load1=metrics.get("load1"), load5=metrics.get("load5"), load15=metrics.get("load15"),
+            cpu_count=metrics.get("cpu_count") or 0,
+            mem_total=metrics.get("mem_total"), mem_used=metrics.get("mem_used"),
+            disk_total=metrics.get("disk_total"), disk_used=metrics.get("disk_used"),
+            net_rx=metrics.get("net_rx") or 0, net_tx=metrics.get("net_tx") or 0,
+            docker_running=metrics.get("docker_running") or 0,
+            docker_total=metrics.get("docker_total") or 0,
+            awg_peers=metrics.get("awg_peers") or 0,
+            awg_online=metrics.get("awg_online") or 0,
+            awg_rx=metrics.get("awg_rx") or 0,
+            awg_tx=metrics.get("awg_tx") or 0,
+            xray_clients=metrics.get("xray_clients") or 0,
+            services_json=metrics.get("services_json") or "{}",
+            enforcer_json=metrics.get("enforcer_json") or "{}",
+            error=metrics.get("error"),
         )
-        row_id = int(cur.lastrowid)
-        reachable = int(metrics.get("reachable") or 0)
-        if reachable:
-            conn.execute(
-                """UPDATE servers SET tracker_reachable=1, last_seen=?, tracker_error=NULL WHERE id=?""",
-                (now, int(server_id)),
-            )
-        else:
-            conn.execute(
-                """UPDATE servers SET tracker_reachable=0, tracker_error=? WHERE id=?""",
-                (str(metrics.get("error") or "unreachable")[:500], int(server_id)),
-            )
+        session.add(row)
+        server = session.get(orm.Server, int(server_id))
+        if server is not None:
+            if int(metrics.get("reachable") or 0):
+                server.tracker_reachable = 1
+                server.last_seen = now
+                server.tracker_error = None
+            else:
+                server.tracker_reachable = 0
+                server.tracker_error = str(metrics.get("error") or "unreachable")[:500]
+            session.add(server)
         if retention_days:
             cutoff = now - int(retention_days) * 86400
-            conn.execute("DELETE FROM server_history WHERE ts < ?", (cutoff,))
-        conn.commit()
-        return row_id
-    finally:
-        conn.close()
+            session.execute(delete(orm.ServerHistory).where(orm.ServerHistory.ts < cutoff))
+        session.commit()
+        session.refresh(row)
+        return int(row.id)
 
 
 def collect_once(db_path: str, retention_days: int | None = None, max_workers: int = 4) -> list[dict[str, Any]]:
-    conn = _connect(db_path)
-    try:
-        servers = [dict(r) for r in conn.execute("SELECT * FROM servers ORDER BY id").fetchall()]
-    finally:
-        conn.close()
+    with orm.session_scope(db_path) as session:
+        servers = [orm.row_dict(r) for r in session.exec(select(orm.Server).order_by(orm.Server.id)).all()]
     if not servers:
         return []
     now = int(time.time())
@@ -396,30 +394,33 @@ def get_server_history(db_path: str, server_id: int, range_key: str = "24h") -> 
     range_key = (range_key or "24h").lower()
     if range_key not in HISTORY_RANGES:
         raise ManagementError("Unknown history range (use 1h, 6h, 24h, 7d, 30d)", 400)
-    conn = _connect(db_path)
-    try:
-        server = conn.execute("SELECT id, name FROM servers WHERE id=?", (int(server_id),)).fetchone()
+    now = int(time.time())
+    window = HISTORY_RANGES[range_key]
+    cutoff = now - window
+    with orm.session_scope(db_path) as session:
+        server = session.get(orm.Server, int(server_id))
         if server is None:
             raise ManagementError("Server not found", 404)
-        now = int(time.time())
-        window = HISTORY_RANGES[range_key]
-        cutoff = now - window
-        rows = conn.execute(
-            "SELECT * FROM server_history WHERE server_id=? AND ts>=? ORDER BY ts ASC",
-            (int(server_id), cutoff),
-        ).fetchall()
-        latest_row = conn.execute(
-            "SELECT * FROM server_history WHERE server_id=? ORDER BY ts DESC LIMIT 1",
-            (int(server_id),),
-        ).fetchone()
-        count = conn.execute(
-            "SELECT COUNT(*) AS c FROM server_history WHERE server_id=? AND ts>=?",
-            (int(server_id), cutoff),
-        ).fetchone()
-    finally:
-        conn.close()
+        server_name = server.name
+        history_rows = session.exec(
+            select(orm.ServerHistory)
+            .where(orm.ServerHistory.server_id == int(server_id), orm.ServerHistory.ts >= cutoff)
+            .order_by(orm.ServerHistory.ts.asc())
+        ).all()
+        latest_row = session.exec(
+            select(orm.ServerHistory)
+            .where(orm.ServerHistory.server_id == int(server_id))
+            .order_by(orm.ServerHistory.ts.desc())
+            .limit(1)
+        ).first()
+        count = session.exec(
+            select(func.count()).select_from(orm.ServerHistory).where(
+                orm.ServerHistory.server_id == int(server_id), orm.ServerHistory.ts >= cutoff
+            )
+        ).one()
+        rows = [orm.row_dict(r) for r in history_rows]
+        latest = orm.row_dict(latest_row) if latest_row is not None else None
 
-    rows = list(rows)
     bucket = HISTORY_BUCKET_SECONDS.get(range_key, 60)
     min_interval = max(1, int(math.ceil(window / MAX_HISTORY_POINTS)))
     step_seconds = max(bucket, min_interval)
@@ -428,20 +429,19 @@ def get_server_history(db_path: str, server_id: int, range_key: str = "24h") -> 
     for row in rows:
         b = int(row["ts"]) // step_seconds
         if b == last_bucket:
-            # Keep the latest sample in each bucket.
             series[-1] = _series_point(row)
         else:
             series.append(_series_point(row))
             last_bucket = b
-    latest = _public_point(latest_row) if latest_row is not None else None
+    latest_public = _public_point(latest) if latest is not None else None
     return {
         "server_id": int(server_id),
-        "server_name": server["name"],
+        "server_name": server_name,
         "range": range_key,
         "now": now,
-        "sample_count": int(count["c"]) if count else 0,
+        "sample_count": int(count) if count is not None else 0,
         "step_seconds": step_seconds,
-        "latest": latest,
+        "latest": latest_public,
         "series": series,
     }
 

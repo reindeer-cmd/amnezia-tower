@@ -1,5 +1,6 @@
 data
 tests
+backend/tests
 .clone-logs
 *.db
 *.db-wal

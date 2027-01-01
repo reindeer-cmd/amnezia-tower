@@ -11,15 +11,16 @@
 
 Update the affected documentation in the same task, even for small changes:
 
-- API routes or request/response shapes -> [`reference/api.md`](reference/api.md)
-- Environment variables/defaults -> [`reference/configuration.md`](reference/configuration.md)
-- Schema/migrations/retention -> [`architecture/database.md`](architecture/database.md)
-- Jobs/progress/locking -> [`architecture/background-jobs.md`](architecture/background-jobs.md)
+- Architecture layers/DI container/runtime flow -> [`architecture/overview.md`](architecture/overview.md)
+- API routes, Pydantic models, OpenAPI, error shapes -> [`reference/api.md`](reference/api.md)
+- Environment variables/defaults, logging path/level -> [`reference/configuration.md`](reference/configuration.md)
+- Schema/migrations/ORM/retention -> [`architecture/database.md`](architecture/database.md)
+- Jobs/executor/progress/multi-entity locking -> [`architecture/background-jobs.md`](architecture/background-jobs.md)
 - Server/service workflows -> [`operations/server-management.md`](operations/server-management.md)
 - User/quota/enforcer behavior -> [`operations/user-management.md`](operations/user-management.md)
 - Export/import/version rules -> [`operations/database-backup.md`](operations/database-backup.md)
 - Cloudflare behavior -> [`operations/cloudflare-worker.md`](operations/cloudflare-worker.md)
-- Deployment/config files -> [`operations/deployment.md`](operations/deployment.md)
+- Deployment/config files/tests/logs -> [`operations/deployment.md`](operations/deployment.md)
 - Protocols/containers -> [`reference/protocols.md`](reference/protocols.md)
 - Upstream projects/links -> [`knowledge/amnezia-ecosystem.md`](knowledge/amnezia-ecosystem.md)
 - Known limits/workarounds -> [`knowledge/limitations.md`](knowledge/limitations.md) or `troubleshooting/`

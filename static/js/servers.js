@@ -149,6 +149,13 @@ async function submitServerForm(event) {
     } else {
       if (!pass) throw new Error("SSH password is required for a new server");
       resp = await api("/api/servers", { method: "POST", body });
+      if (resp.job) {
+        await refreshJobs();
+        const done = await waitForJob(resp.job.id, 120000);
+        await refreshJobs();
+        if (done.status !== "success") throw new Error(done.error || "Server creation failed");
+        resp = done.result || {};
+      }
     }
     const serverId = (resp.server && resp.server.id) || (resp.detail && resp.detail.server && resp.detail.server.id) || id;
     if (!id) {

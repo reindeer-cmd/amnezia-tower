@@ -13,6 +13,9 @@ Start with the living documentation and knowledge base:
 
 ## Features
 
+- **FastAPI backend**: Pydantic v2 request/action/response models, SQLModel
+  (SQLAlchemy) ORM over SQLite, dependency-injector application container,
+  uvicorn server, and OpenAPI docs.
 - **Servers over SSH**: add/probe/edit/delete/provision servers, manage Docker
   services and inspect service logs/configs.
 - **Server workspace**: Dashboard, Services, Users & Configs, and Settings tabs.
@@ -32,17 +35,19 @@ Start with the living documentation and knowledge base:
 - **Database portability**: export a validated tower SQLite snapshot; import only
   intact Amnezia Tower databases whose schema version is not lower than the
   running panel's version.
-- **Background jobs**: long-running server/service/user/config/DB-import actions
-  return a job (`202`), show progress, and lock affected targets.
-- **Activity + metrics**: legacy AWG activity overview and Prometheus `/metrics`.
+- **Background jobs**: server/service/user/config/DB-import/Cloudflare actions
+  run as persisted jobs with progress and atomic multi-entity locks.
+- **Logging**: structured console + rotating file logs; log level and file path
+  are environment variables (`LOG_LEVEL`, `LOG_DIR`, `LOG_FILE`).
+- **Activity + metrics**: AWG activity overview and Prometheus `/metrics`.
 
 See the feature documentation under [`docs/`](docs/README.md) for details.
 
 ## Quick start (Docker)
 
-The Docker image is self-contained: it includes Python and all runtime
-dependencies (`openssh-client`, `sshpass`, `qrencode`), so the host needs Docker
-only.
+The Docker image is self-contained: it creates a Python virtual environment and
+installs the runtime requirements plus `openssh-client`, `sshpass`, and
+`qrencode`, so the host needs Docker only.
 
 ```bash
 ./deploy.sh            # or: docker compose up -d --build
@@ -50,9 +55,12 @@ only.
 ```
 
 - Container: `amnezia-vpn-dashboard`, bound to `127.0.0.1:8080`
-- Data: named Docker volume mounted at `/data` (`/data/activity.db`); runtime
-  data and credentials are git-ignored and stay outside the repository
+- Data: named Docker volume mounted at `/data` (`/data/activity.db`, logs under
+  `/data/logs/`); runtime data and credentials are git-ignored and stay outside
+  the repository
 - No Docker socket is mounted; all remote operations use SSH from the container
+- API docs: `http://127.0.0.1:8080/docs` / `/openapi.json` (behind Basic auth
+  when `DASHBOARD_PASSWORD` is set)
 
 Useful commands:
 
@@ -62,19 +70,24 @@ docker compose logs -f vpn-dashboard
 docker compose up -d --build
 docker compose down
 curl http://127.0.0.1:8080/healthz
+docker exec amnezia-vpn-dashboard tail -f /data/logs/amnezia-tower.log
 ```
 
 ## Tests and development
 
-The panel uses only the Python standard library. For local development/tests,
-create and activate your own Python virtual environment (do not commit it or
-hardcode its name in the repo), then run:
+For local development/tests, create and activate your own Python virtual
+environment (do not commit it or hardcode its name in the repo), install the
+development requirements, then run pytest:
 
 ```bash
-python -m unittest discover -s tests -v
+python3 -m venv <your-venv>
+source <your-venv>/bin/activate
+pip install -r requirements-dev.txt
+python -m pytest
 ```
 
-No third-party Python packages are required.
+The tests are hermetic (temporary SQLite databases, mocked SSH/network); no
+Docker or real servers are needed.
 
 ## Documentation map
 
@@ -96,11 +109,18 @@ No third-party Python packages are required.
 
 ```text
 AGENTS.md                 # agent/contributor workflow and docs-update rules
-app.py                    # HTTP server, legacy collector, routing
-management.py             # compatibility facade over backend modules
-backend/                  # stdlib backend modules
+requirements.txt          # runtime dependencies (FastAPI, SQLModel, etc.)
+requirements-dev.txt      # runtime + pytest/httpx for local development
+backend/
+  api/                    # FastAPI app factory, middleware, routers, dependencies
+  application/            # use cases, JobService, activity service, workers
+  domain/                 # Pydantic models, errors, constants
+  infrastructure/         # SQLModel ORM, SQLite, SSH/remote adapters, logging/config
+  container.py            # dependency-injector application container
+  main.py                 # uvicorn entrypoint
 static/                   # HTML/CSS/ES modules (no build step)
-tests/                    # unittest suite
+tests/                    # pytest API/integration-style suite
+backend/tests/            # backend-layer tests ported from legacy coverage
 docs/                     # categorized project knowledge base
 Dockerfile / docker-compose.yml / deploy.sh
 clients.json              # empty alias override file
@@ -114,3 +134,5 @@ clients.json              # empty alias override file
 - Keep the panel bound to localhost or put it behind authentication; set
   `DASHBOARD_PASSWORD` if exposing it beyond localhost.
 - Server-side policy files live root-only under `/opt/amnezia-tower/`.
+- Logs may contain hostnames/request metadata but never SSH passwords or
+  Cloudflare tokens; still store them securely.

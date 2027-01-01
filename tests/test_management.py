@@ -9,7 +9,7 @@ import unittest
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import management
+from backend.infrastructure import awg, cloudflare, core, xray as xray_ops
 
 
 class ManagementTests(unittest.TestCase):
@@ -37,18 +37,18 @@ PublicKey = peer1
 PresharedKey = psk1
 AllowedIPs = 10.8.1.1/32
 """
-        parsed = management.parse_awg_config(cfg)
+        parsed = awg.parse_awg_config(cfg)
         self.assertEqual(parsed["interface"]["ListenPort"], "37699")
         self.assertEqual(len(parsed["peers"]), 1)
         self.assertEqual(parsed["peers"][0]["PublicKey"], "peer1")
-        rendered = management.render_awg_config(parsed)
-        parsed2 = management.parse_awg_config(rendered)
+        rendered = awg.render_awg_config(parsed)
+        parsed2 = awg.parse_awg_config(rendered)
         self.assertEqual(parsed2["interface"], parsed["interface"])
         self.assertEqual(parsed2["peers"], parsed["peers"])
 
     def test_next_client_ip(self):
         parsed = {"peers": [{"AllowedIPs": "10.8.1.1/32"}, {"AllowedIPs": "10.8.1.2/32"}]}
-        self.assertEqual(management._next_client_ip(parsed, "10.8.1.0/24"), "10.8.1.3")
+        self.assertEqual(awg._next_client_ip(parsed, "10.8.1.0/24"), "10.8.1.3")
 
     def test_vpn_url_format_and_client_config(self):
         server = {"name": "Test", "ssh_host": "203.0.113.1", "container": "amnezia-awg2",
@@ -67,7 +67,7 @@ AllowedIPs = 10.8.1.1/32
         }
         client = {"client_id": "CLIENTPUB", "private_key": "client-priv", "psk": "psk",
                   "allowed_ip": "10.8.1.5"}
-        cfg = management._amnezia_client_config(server, detail, client)
+        cfg = awg._amnezia_client_config(server, detail, client)
         self.assertIn("Endpoint = 203.0.113.1:37699", cfg["native_config"])
         self.assertIn("AllowedIPs = 0.0.0.0/0, ::/0", cfg["native_config"])
         self.assertTrue(cfg["vpn_url"].startswith("vpn://"))
@@ -82,8 +82,8 @@ AllowedIPs = 10.8.1.1/32
         # Verify QR chunk encoding matches Qt QDataStream layout:
         # magic(2) + count(1) + id(1) + QByteArray length(4) + chunk bytes
         compressed = raw[4:]
-        chunks = [compressed[i:i + management.QR_CHUNK_SIZE]
-                  for i in range(0, len(compressed), management.QR_CHUNK_SIZE)]
+        chunks = [compressed[i:i + core.QR_CHUNK_SIZE]
+                  for i in range(0, len(compressed), core.QR_CHUNK_SIZE)]
         rebuilt = bytearray()
         for idx, chunk in enumerate(chunks):
             expected = struct.pack(">hBBI", 1984, len(chunks), idx, len(chunk)) + chunk
@@ -102,10 +102,10 @@ AllowedIPs = 10.8.1.1/32
             {"clientId": "uuid-1", "userData": {"clientName": "alice", "creationDate": "Fri Jan 1 10:00:00 2027"}},
             {"clientId": "uuid-2", "userData": {"clientName": "bob"}},
         ])
-        parsed = management._parse_xray_clients_table(raw)
+        parsed = xray_ops._parse_xray_clients_table(raw)
         self.assertEqual([c["name"] for c in parsed], ["alice", "bob"])
-        serialized = management._serialize_xray_clients_table(parsed)
-        again = management._parse_xray_clients_table(serialized)
+        serialized = xray_ops._serialize_xray_clients_table(parsed)
+        again = xray_ops._parse_xray_clients_table(serialized)
         self.assertEqual([(c["clientId"], c["name"]) for c in again],
                          [("uuid-1", "alice"), ("uuid-2", "bob")])
         self.assertIn("userData", json.loads(serialized)[0])
@@ -119,7 +119,7 @@ AllowedIPs = 10.8.1.1/32
             "flow": "xtls-rprx-vision", "fingerprint": "firefox", "security": "reality",
             "network": "tcp",
         }
-        cfg = management._xray_client_config(server, state, "11111111-2222-3333-4444-555555555555", "alice")
+        cfg = xray_ops._xray_client_config(server, state, "11111111-2222-3333-4444-555555555555", "alice")
         self.assertEqual(cfg["protocol"], "xray")
         native = json.loads(cfg["native_config"])
         ob = native["outbounds"][0]
@@ -155,8 +155,8 @@ AllowedIPs = 10.8.1.1/32
                          "11111111-2222-3333-4444-555555555555")
         # QR chunk framing
         compressed = raw[4:]
-        chunks = [compressed[i:i + management.QR_CHUNK_SIZE]
-                  for i in range(0, len(compressed), management.QR_CHUNK_SIZE)]
+        chunks = [compressed[i:i + core.QR_CHUNK_SIZE]
+                  for i in range(0, len(compressed), core.QR_CHUNK_SIZE)]
         self.assertEqual(len(cfg["qr_svgs"]), len(chunks))
         rebuilt = bytearray()
         for idx, chunk in enumerate(chunks):
@@ -170,8 +170,8 @@ AllowedIPs = 10.8.1.1/32
 
     def test_cloudflare_settings_and_worker_js(self):
         with tempfile.NamedTemporaryFile(suffix=".db") as tf:
-            management.init_management_db(tf.name)
-            cf = management.update_cloudflare(tf.name, {
+            core.init_management_db(tf.name)
+            cf = cloudflare.update_cloudflare(tf.name, {
                 "enabled": True,
                 "api_token": "cf-secret-token",
                 "account_id": "acc123",
@@ -187,12 +187,12 @@ AllowedIPs = 10.8.1.1/32
             self.assertEqual(cf["worker_host"], "my-vpn-worker.example-account.workers.dev")
             self.assertTrue(cf["ws_path"].startswith("/ws-"))
             self.assertNotIn("api_token", cf)
-            cf2 = management.update_cloudflare(tf.name, {"enabled": False, "worker_name": "my-vpn-worker"})
+            cf2 = cloudflare.update_cloudflare(tf.name, {"enabled": False, "worker_name": "my-vpn-worker"})
             self.assertFalse(cf2["enabled"])
             self.assertTrue(cf2["has_token"])
-            internal = management._cloudflare_internal(tf.name)
+            internal = cloudflare._cloudflare_internal(tf.name)
             self.assertEqual(internal["api_token"], "cf-secret-token")
-            js = management._cloudflare_worker_js("203-0-113-10.sslip.io", 8080, "/ws-secret")
+            js = cloudflare._cloudflare_worker_js("203-0-113-10.sslip.io", 8080, "/ws-secret")
             self.assertIn('url.pathname === "/health"', js)
             self.assertIn('"/ws-secret"', js)
             self.assertIn('"203-0-113-10.sslip.io"', js)
@@ -205,7 +205,7 @@ AllowedIPs = 10.8.1.1/32
         cf = {"enabled": 1, "worker_host": "my-vpn-worker.example-account.workers.dev",
               "worker_edge_ip": "104.18.12.15", "ws_path": "/ws-secret"}
         state = {"ok": True}
-        cfg = management._xray_client_config(server, state, "11111111-2222-3333-4444-555555555555", "alice", cf)
+        cfg = xray_ops._xray_client_config(server, state, "11111111-2222-3333-4444-555555555555", "alice", cf)
         self.assertEqual(cfg["via"], "cloudflare")
         self.assertTrue(cfg["cloudflare"])
         self.assertEqual(cfg["endpoint_host"], cf["worker_host"])

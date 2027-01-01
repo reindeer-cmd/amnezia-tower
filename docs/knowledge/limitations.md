@@ -55,10 +55,19 @@
 ## Database
 
 - Import rejects foreign SQLite files and tower DBs with schema version lower
-  than the running panel. A newer-version DB is accepted and its version is
-  preserved; very new unknown tables/features may not be understood by older
-  code.
+  than the running panel (currently schema `3`). A newer-version DB is accepted
+  and its version is preserved; very new unknown tables/features may not be
+  understood by older code.
 - Export/import moves the whole tower DB including credentials — secure the
   exported file.
 - Database import requires no other active background jobs and reloads UI state
   after completion.
+- The FastAPI app is designed to run as a **single uvicorn worker**: background
+  workers and the job executor are in-process (`JOB_WORKERS` threads). Running
+  multiple uvicorn workers would duplicate collectors/tracker/quota loops.
+- Logging writes to stdout and a rotating file. If the log path cannot be
+  created (permissions/disk), the app falls back to stdout logging with a
+  warning; check `LOG_FILE`/`LOG_DIR` and Docker volume permissions.
+- The HTTP API is protected by optional Basic auth; TLS termination/reverse
+  proxy authentication is the operator's responsibility if exposed beyond
+  localhost.

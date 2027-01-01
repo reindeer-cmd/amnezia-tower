@@ -8,7 +8,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from sqlmodel import select
+
 from . import core as _core
+from . import orm
 for _k, _v in vars(_core).items():
     if not _k.startswith("__"):
         globals()[_k] = _v
@@ -25,24 +28,33 @@ def _local_runtime_path() -> Path:
 
 
 def build_server_policy(db_path: str, server_id: int) -> dict[str, Any]:
-    conn = _connect(db_path)
-    try:
-        server = conn.execute("SELECT * FROM servers WHERE id=?", (int(server_id),)).fetchone()
-        if server is None:
+    with orm.session_scope(db_path) as session:
+        server_row = session.get(orm.Server, int(server_id))
+        if server_row is None:
             raise ManagementError("Server not found", 404)
-        rows = conn.execute(
-            """SELECT p.id AS user_id, p.name, p.enabled, p.expires_at, p.data_limit_bytes,
-                      p.speed_limit_kbps, s.service, s.credential_json
-               FROM panel_users p
-               JOIN panel_user_services s ON s.user_id = p.id
-               WHERE s.server_id=? AND s.service IN ('awg', 'xray')
-               ORDER BY p.id, s.service""",
-            (int(server_id),),
-        ).fetchall()
+        server = orm.row_dict(server_row)
+        assignments = session.exec(
+            select(orm.PanelUserService)
+            .where(
+                orm.PanelUserService.server_id == int(server_id),
+                orm.PanelUserService.service.in_(("awg", "xray")),
+            )
+            .order_by(orm.PanelUserService.user_id, orm.PanelUserService.service)
+        ).all()
+        user_ids = sorted({int(a.user_id) for a in assignments})
+        users_by_id: dict[int, Any] = {}
+        if user_ids:
+            for user_row in session.exec(
+                select(orm.PanelUser).where(orm.PanelUser.id.in_(user_ids))
+            ).all():
+                users_by_id[int(user_row.id)] = user_row
         users: dict[int, dict[str, Any]] = {}
-        for row in rows:
+        for assignment in assignments:
+            user_row = users_by_id.get(int(assignment.user_id))
+            if user_row is None:
+                continue
             try:
-                cred = json.loads(row["credential_json"] or "{}")
+                cred = json.loads(assignment.credential_json or "{}")
             except Exception:
                 cred = {}
             if not isinstance(cred, dict) or not cred.get("active"):
@@ -50,48 +62,48 @@ def build_server_policy(db_path: str, server_id: int) -> dict[str, Any]:
             cid = str(cred.get("client_id") or "")
             if not cid:
                 continue
-            uid = int(row["user_id"])
+            uid = int(user_row.id)
             entry = users.setdefault(uid, {
                 "id": uid,
-                "name": str(row["name"]),
-                "enabled": bool(row["enabled"]),
-                "expires_at": row["expires_at"],
-                "data_limit_bytes": int(row["data_limit_bytes"] or 0),
-                "speed_limit_kbps": int(row["speed_limit_kbps"] or 0),
+                "name": str(user_row.name),
+                "enabled": bool(user_row.enabled),
+                "expires_at": user_row.expires_at,
+                "data_limit_bytes": int(user_row.data_limit_bytes or 0),
+                "speed_limit_kbps": int(user_row.speed_limit_kbps or 0),
                 "services": {},
             })
-            service = str(row["service"])
+            service = str(assignment.service)
             if service == "awg":
-                managed = conn.execute(
-                    "SELECT name, allowed_ip, psk FROM managed_clients WHERE server_id=? AND client_id=?",
-                    (int(server_id), cid),
-                ).fetchone()
+                managed = session.exec(
+                    select(orm.ManagedClient).where(
+                        orm.ManagedClient.server_id == int(server_id),
+                        orm.ManagedClient.client_id == cid,
+                    )
+                ).first()
                 entry["services"]["awg"] = {
                     "container": str(server["container"] or "amnezia-awg2"),
                     "client_id": cid,
-                    "psk": str((managed["psk"] if managed else "") or cred.get("psk") or ""),
+                    "psk": str((managed.psk if managed else "") or cred.get("psk") or ""),
                     "allowed_ip": str(
                         cred.get("allowed_ip")
-                        or (managed["allowed_ip"] if managed else "")
+                        or (managed.allowed_ip if managed else "")
                         or ""
                     ),
-                    "name": str((managed["name"] if managed else "") or row["name"]),
+                    "name": str((managed.name if managed else "") or user_row.name),
                 }
             elif service == "xray":
                 entry["services"]["xray"] = {
-                    "container": str(server["xray_container"] or "amnezia-xray"),
+                    "container": str(server.get("xray_container") or "amnezia-xray"),
                     "client_id": cid,
-                    "name": str(row["name"]),
+                    "name": str(user_row.name),
                 }
-    finally:
-        conn.close()
     return {
         "version": 1,
         "app_id": TOWER_APP_ID,
         "server_id": int(server_id),
         "generated_at": int(time.time()),
         "awg_container": str(server["container"] or "amnezia-awg2"),
-        "xray_container": str(server["xray_container"] or "amnezia-xray"),
+        "xray_container": str(server.get("xray_container") or "amnezia-xray"),
         "users": list(users.values()),
     }
 

@@ -27,15 +27,19 @@ disabled, direct REALITY configs are used.
 ## Actions/API
 
 - Legacy global settings API (seeded row id 1): `GET /api/cloudflare`,
-  `PATCH/POST /api/cloudflare`, `POST /api/cloudflare/deploy`,
-  `POST /api/cloudflare/test`.
+  `PATCH/POST /api/cloudflare` (synchronous settings update), and
+  `POST /api/cloudflare/deploy` / `POST /api/cloudflare/test` which now return
+  `202 {"job": ...}` background jobs (optional body `{"server_id": N}`; deploy
+  resolves the first server when omitted).
 - Per-server settings/actions use the service routes:
   - `GET /api/servers/{id}/services/cloudflare` — read public config/status
   - `PATCH/POST /api/servers/{id}/services/cloudflare` — update settings
+    (`ServiceConfigUpdate`)
   - `POST /api/servers/{id}/services/cloudflare/{deploy|test|start|stop|restart|install}`
     — background jobs (origin sync + Worker upload, Worker `/health` test, etc.)
-- `POST /api/cloudflare/test` / service `test` request
-  `https://<worker_host>/health` and expect `worker-ok`.
+- `POST /api/cloudflare/test` / service `test` requests
+  `https://<worker_host>/health` and expects `worker-ok`. Global test locks
+  `cloudflare:global`; deploy/test with a server hold server + service locks.
 
 ## Cloudflare API token
 

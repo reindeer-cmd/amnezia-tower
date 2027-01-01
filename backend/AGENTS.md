@@ -9,42 +9,80 @@
    [`docs/knowledge/limitations.md`](../docs/knowledge/limitations.md)).
 2. Inspect `backend/` and `tests/` for the module being changed.
 
-## Module rules
+## Layers and module rules
 
-- `core.py` — schema/migrations/tower metadata, SSH helpers (`_run_ssh`,
-  `_header`, `_sh_quote`), validation, config encoding. Do not lower
-  `TOWER_SCHEMA_VERSION`; add idempotent migrations to `init_management_db()`.
-- `awg.py`, `xray.py` — protocol probes/install/raw user CRUD/config generation.
-- `servers.py` — server CRUD/probe/detail, raw user dispatch, remote monitor.
-- `services.py` — per-server service status/actions/provisioning.
-- `cloudflare.py` — per-server Cloudflare settings, Worker JS/deploy/test,
-  Xray WS origin sync.
-- `jobs.py` — persisted jobs/progress/locks. Long SSH/network mutations must be
-  submitted via `start_job()` and lock their target (`server`, `service`,
-  `user`, `config`, `database`). APIs handling them return `202 {"job": ...}`.
-- `panel_users.py` — unified panel users, assignments, sync jobs, quota worker.
-  After sync, push offline policies via `enforcement`.
-- `tracker.py` — tower-side per-server SSH collection into `server_history` and
-  history API query. No remote persistent collector.
-- `database.py` — tower DB metadata/validation, SQLite backup export, validated
-  import (reject non-tower and lower schema versions).
-- `enforcement.py` — build policy snapshot + install/push enforcer via SSH.
-- `enforcer_runtime.py` — standalone script copied to servers; must stay
-  stdlib-only and runnable as a script (`python3 user-enforcer.py`). Only modify
-  users present in `/opt/amnezia-tower/users.json`; never touch unrelated raw
-  server users.
-- `management.py` — compatibility facade only; re-export modules/symbols.
+- **`backend/api/`** — FastAPI interface layer.
+  - `app.py`: `create_app()` factory, lifespan (DB init, job recovery, worker
+    start/stop), middleware registration, router includes, static mount.
+  - `dependencies.py`: `Request`/`Depends` helpers returning services from the
+    DI container (`app.state.container`).
+  - `errors.py`: consistent `{"error": ...}` handlers (`AppError` -> its status,
+    Pydantic validation -> 400, unexpected -> 500 without leaking internals).
+  - `middleware.py`: Basic auth (all routes except `/healthz` when
+    `DASHBOARD_PASSWORD` is set) and request logging/request IDs/security
+    headers.
+  - `routers/`: thin typed routes. Keep request/response schemas in
+    `backend/domain/models.py` and delegate to application use cases.
+- **`backend/application/`** — use cases and orchestration.
+  - `jobs.py`: `JobService` (typed `JobSpec`, lock checks, injected executor,
+    progress/status, logging).
+  - `servers.py`, `services.py`, `panel_users.py`, `database.py`,
+    `cloudflare.py`: use cases that build lock sets and job runners around
+    infrastructure operation adapters.
+  - `activity.py`: activity overview/metrics service + collector loop.
+  - `workers.py`: `WorkerManager` for collector/tracker/quota daemon threads.
+- **`backend/domain/`** — pure contracts.
+  - `models.py`: Pydantic v2 request/action/response models.
+  - `errors.py`: `AppError` (legacy alias `ManagementError`) with HTTP status.
+  - `constants.py`: `TOWER_APP_ID`, `TOWER_SCHEMA_VERSION`.
+- **`backend/infrastructure/`** — adapters.
+  - `orm.py`: SQLModel table models, engine/session helpers, idempotent
+    initialization/migrations. **All data access uses SQLModel/SQLAlchemy
+    sessions; do not write raw SQL data queries.** Only SQLite connection
+    PRAGMAs/DDL migrations and the backup API may use driver calls.
+  - `config.py`: pydantic-settings `Settings` (all env vars) + `LegacyConfig`.
+  - `logging.py`: console + rotating file logging (`LOG_LEVEL`, `LOG_DIR`,
+    `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`).
+  - `jobs.py`: SQLModel-backed `JobStore`/locks (`job_locks` PK enforces
+    exclusivity), progress, recovery, import-job fallback; low-level
+    compatibility `start_job()` used by adapters.
+  - `activity.py`: activity DB helpers (ORM), AWG dump parsing, Docker API
+    fallback, overview/Prometheus metrics.
+  - `core.py`: SSH helpers (`_run_ssh`, `_header`, `_sh_quote`), validation,
+    QR/`vpn://` encoding, service config helpers (ORM). Do not lower
+    `TOWER_SCHEMA_VERSION`; add idempotent migrations in `orm.py`.
+  - `awg.py`, `xray.py`: protocol probes/install/raw user CRUD/config generation.
+  - `servers.py`: server CRUD/detail, raw user dispatch, remote monitor.
+  - `services.py`: per-server service status/actions and provisioning.
+  - `cloudflare.py`: per-server/global Cloudflare settings, Worker JS/deploy/test,
+    Xray WS origin sync.
+  - `panel_users.py`: unified panel users, assignments, sync/config job runners,
+    quota reconciliation, legacy compatibility wrappers.
+  - `tracker.py`: tower-side per-server SSH collection into `server_history` and
+    history query.
+  - `database.py`: tower DB metadata/validation, SQLite backup export, validated
+    import (reject non-tower and lower schema versions).
+  - `enforcement.py`: build policy snapshot + install/push enforcer via SSH.
+  - `enforcer_runtime.py`: standalone stdlib script copied to servers; must stay
+    stdlib-only and runnable as a script (`python3 user-enforcer.py`). Only
+    modifies users present in `/opt/amnezia-tower/users.json`; never touches
+    unrelated raw server users.
+- **`backend/container.py`** — dependency-injector `AppContainer` wiring
+  settings, job store/executor/service, use cases, activity service, workers.
+  Add new services here and inject them via `api/dependencies.py`.
+- **`backend/main.py`** — uvicorn entrypoint (single worker).
 
 ## After every edit
 
 - Update affected docs in the same change:
-  - schema/migrations/export version -> `docs/architecture/database.md`,
+  - schema/migrations/export version/ORM -> `docs/architecture/database.md`,
     `docs/operations/database-backup.md`
-  - jobs/locks -> `docs/architecture/background-jobs.md`, `docs/reference/api.md`
-  - endpoints -> `docs/reference/api.md`
-  - env/config -> `docs/reference/configuration.md`
-  - server/service/provision/tracker -> `docs/operations/server-management.md`,
+  - jobs/locks/executor -> `docs/architecture/background-jobs.md`,
+    `docs/reference/api.md`
+  - endpoints/Pydantic errors/OpenAPI -> `docs/reference/api.md`
+  - env/config/logging -> `docs/reference/configuration.md`,
     `docs/operations/deployment.md`
+  - server/service/provision/tracker -> `docs/operations/server-management.md`
   - panel users/enforcer -> `docs/operations/user-management.md`,
     `docs/knowledge/limitations.md`
   - Cloudflare -> `docs/operations/cloudflare-worker.md`
@@ -55,12 +93,15 @@
 
 ## Testing and safety
 
-- Use your own local Python virtual environment (stdlib only):
-  `python -m unittest discover -s tests -v`.
-- Add unit tests for new backend behavior using temp SQLite DBs and mocks/pure
-  functions; never use real servers, passwords, tokens, private keys, or real
-  IPs in tests.
-- Raise `ManagementError` for expected failures with appropriate HTTP status;
-  avoid leaking secrets in errors/API responses (`_server_public` strips
+- Install `requirements-dev.txt` in your own local virtual environment and run
+  `python -m pytest`.
+- Backend-layer tests live in `backend/tests/` (activity parsing/scraping,
+  protocol/config helpers, DB portability/tracker/enforcer), ported from the
+  legacy suite. API/DI/job-lock tests live in top-level `tests/test_api.py`.
+- Add pytest tests for new backend behavior using temporary SQLite DBs,
+  FastAPI `TestClient`, mocks, and pure functions; never use real servers,
+  passwords, tokens, private keys, or real IPs in tests.
+- Raise `AppError`/`ManagementError` for expected failures with appropriate HTTP
+  status; avoid leaking secrets in errors/API responses (`_server_public` strips
   passwords, Cloudflare public view strips tokens).
-- Do not log SSH passwords or policy secrets.
+- Do not log SSH passwords, tokens, or policy secrets.

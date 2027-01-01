@@ -1,9 +1,10 @@
 # AGENTS.md — Amnezia Tower
 
 Amnezia Tower is a local Docker web management panel for remote self-hosted
-Amnezia servers (SSH-based). Backend is Python standard library; frontend is
-plain ES modules. This repository contains the complete dashboard project and its
-living documentation.
+Amnezia servers (SSH-based). Backend is FastAPI + Pydantic v2 + SQLModel
+(SQLAlchemy) over SQLite, organized in clean layers with a
+dependency-injector container; frontend is plain ES modules. This repository
+contains the complete dashboard project and its living documentation.
 
 ## Mandatory workflow for every agent
 
@@ -29,10 +30,11 @@ living documentation.
      `AGENTS.md` file as well.
    - Docs must reflect the new behavior before considering the task complete.
 4. **Verify before finishing.**
-   - Run tests using your own Python virtual environment (standard library
-     only; each developer creates their own venv; do not commit it):
+   - Run tests from your own Python virtual environment (install
+     `requirements-dev.txt`; each developer creates their own venv; do not
+     commit it):
      ```bash
-     python -m unittest discover -s tests -v
+     python -m pytest
      ```
    - For backend/runtime/UI changes, rebuild and health-check Docker when
      possible:
@@ -48,11 +50,18 @@ living documentation.
 .
 ├── AGENTS.md                 # this file
 ├── README.md                 # project overview/quick start
-├── app.py                    # HTTP server, legacy activity collector, routing
-├── management.py             # compatibility facade over backend modules
-├── backend/                  # Python stdlib backend modules (see backend/AGENTS.md)
+├── requirements.txt          # runtime dependencies (FastAPI, SQLModel, DI, ...)
+├── requirements-dev.txt      # runtime + pytest/httpx
+├── backend/
+│   ├── api/                  # FastAPI factory, middleware, routers, DI deps
+│   ├── application/          # use cases, JobService, activity worker, workers
+│   ├── domain/               # Pydantic models, errors, constants
+│   ├── infrastructure/       # SQLModel ORM, SQLite, SSH/remote adapters, logging
+│   ├── container.py          # dependency-injector AppContainer
+│   └── main.py               # uvicorn entrypoint
 ├── static/                   # HTML/CSS/ES modules without build step (see static/AGENTS.md)
-├── tests/                    # unittest suite (see tests/AGENTS.md)
+├── tests/                    # pytest API/integration tests (see tests/AGENTS.md)
+├── backend/tests/            # backend-layer tests ported from legacy coverage
 ├── docs/                     # categorized living knowledge base (see docs/AGENTS.md)
 ├── deploy.sh                 # local: docker compose up -d --build
 ├── Dockerfile / docker-compose.yml
@@ -62,8 +71,8 @@ living documentation.
 ## Commands
 
 ```bash
-# tests (run from your own virtual environment)
-python -m unittest discover -s tests -v
+# tests (run from your own virtual environment with requirements-dev.txt)
+python -m pytest
 
 # local deployment
 ./deploy.sh
@@ -74,36 +83,60 @@ curl http://127.0.0.1:8080/healthz
 
 ## Core conventions
 
-- **Backend:** Python 3 standard library only; no pip dependencies. Raise
-  `ManagementError(message, status)` for user/API/SSH errors. Keep modules
-  small and feature-focused; `management.py` only re-exports backend symbols.
-- **Database:** SQLite WAL, schema initialized/migrated idempotently in
-  `backend/core.py`. `TOWER_SCHEMA_VERSION` must be incremented when schema
-  changes; existing DB versions must never be lowered. `tower_meta` stores
-  `app_id = amnezia-tower` and `schema_version`.
-- **Background work:** SSH/server/service/user/config/database-import actions
-  run through `backend/jobs.py` (`start_job`, `JobContext.update`) and return
-  HTTP `202 {"job": ...}`. Respect target locks and return `409` when locked.
+- **Backend architecture:** keep layers separated. `backend/api` contains thin
+  FastAPI routers/dependencies; `backend/application` contains use cases,
+  `JobService`, workers; `backend/domain` contains Pydantic models/errors/
+  constants; `backend/infrastructure` contains SQLModel ORM/SQLite, SSH and
+  remote operation adapters, config and logging. Wire dependencies through
+  `backend/container.py` and `Depends` helpers in `backend/api/dependencies.py`.
+- **FastAPI/Pydantic:** declare typed Pydantic request/action/response models in
+  `backend/domain/models.py`; validate request bodies with them and use FastAPI
+  tools (routers, exception handlers, dependency injection, OpenAPI, TestClient,
+  middleware, `response_model`, status codes). Do not return unvalidated raw
+  request data.
+- **Database/ORM:** use SQLModel/SQLAlchemy models and sessions from
+  `backend/infrastructure/orm.py`. Do not add raw SQL data queries
+  (`SELECT`/`INSERT`/`UPDATE`/`DELETE`) in backend modules; only connection
+  PRAGMAs/DDL migrations and SQLite's backup API are allowed outside the ORM.
+  Raise `AppError` (alias `ManagementError`) for expected failures. Keep modules
+  small and feature-focused.
+- **Schema version:** SQLite WAL, schema created/migrated idempotently via
+  `backend/infrastructure/orm.py`. `TOWER_SCHEMA_VERSION` lives in
+  `backend/domain/constants.py` and must be incremented when schema changes;
+  existing DB versions must never be lowered. `tower_meta` stores
+  `app_id = amnezia-tower` and `schema_version` (currently `3`).
+- **Background work:** SSH/server/service/user/config/database-import and
+  Cloudflare deploy/test actions run through `JobService`/`JobStore`
+  (`backend/application/jobs.py`, `backend/infrastructure/jobs.py`) and return
+  HTTP `202 {"job": ...}`. Declare all affected entity locks; claims are atomic
+  via the `job_locks` table and return `409` when any target is locked.
+- **Logging:** use `logging.getLogger("amnezia.<area>")`. Logging is configured
+  in `backend/infrastructure/logging.py` with console + rotating file handlers.
+  `LOG_LEVEL`, `LOG_DIR`, `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT` come
+  from `backend/infrastructure/config.py`. Never log passwords, tokens, or
+  private keys.
 - **Frontend:** Native ES modules loaded by `static/index.html`; no bundler.
   Use `api()`, `esc()`, `showToast()`, existing state/helpers, and job/lock
-  helpers (`refreshJobs`, `waitForJob`, `activeJobFor`). Escape all dynamic
-  HTML.
-- **Server operations:** Use existing SSH helpers in `backend/core.py` and
-  preserve idempotent behavior. Never touch remote raw server users from panel
-  user enforcement; the enforcer only manages users listed in
-  `/opt/amnezia-tower/users.json`.
+  helpers (`refreshJobs`, `waitForJob`, `activeJobFor`). Job responses include
+  `locks`; `activeJobFor` checks all locks. Escape all dynamic HTML.
+- **Server operations:** Use existing SSH helpers in
+  `backend/infrastructure/core.py` and preserve idempotent behavior. Never touch
+  remote raw server users from panel user enforcement; the enforcer only manages
+  users listed in `/opt/amnezia-tower/users.json`.
 - **Upstream references:** Link Amnezia projects using public global GitHub URLs
   (`https://github.com/amnezia-vpn/...`, `https://github.com/XTLS/Xray-core`),
   never local clone folders or machine paths.
 
 ## Development environment
 
-- The Docker image is self-contained: it installs Python and all runtime
-  dependencies (`openssh-client`, `sshpass`, `qrencode`); no host Python setup is
-  needed to run the panel.
+- The Docker image is self-contained: it builds a Python venv from
+  `requirements.txt` and installs `openssh-client`, `sshpass`, and `qrencode`; no
+  host Python setup is needed to run the panel.
 - For local development/testing, each developer creates their own virtual
-  environment (stdlib only) and keeps it untracked. Do not hardcode a venv name
-  or commit local environment selector files / venv folders.
+  environment and installs `requirements-dev.txt`; keep it untracked. Do not
+  hardcode a venv name or commit local environment selector files / venv folders.
+- Run a single uvicorn worker (`python3 -m backend.main`); background workers and
+  the job executor are in-process by design.
 
 ## Safety and repository hygiene
 
@@ -112,7 +145,7 @@ curl http://127.0.0.1:8080/healthz
   captures, or `.env` files. Use documentation placeholders (`203.0.113.10`,
   `example`).
 - Do not store runtime state in Git; the local Docker volume
-  `vpn-dashboard-data` holds `/data/activity.db`.
+  `vpn-dashboard-data` holds `/data/activity.db` and `/data/logs/`.
 - Tests must not connect to real servers or write real credentials; use
   temporary directories/databases and pure functions/mocks.
 - Keep `clients.json` empty in the repo; user overrides belong in local runtime
@@ -122,22 +155,22 @@ curl http://127.0.0.1:8080/healthz
 
 | Change | Update |
 |---|---|
-| Backend structure/data flow | `docs/architecture/overview.md` |
-| Tables/schema/migrations/retention | `docs/architecture/database.md` |
-| Jobs/locks/progress | `docs/architecture/background-jobs.md` |
-| Docker/env/deploy/tests | `docs/operations/deployment.md`, `docs/reference/configuration.md` |
+| Backend structure/data flow/layers | `docs/architecture/overview.md` |
+| Tables/schema/migrations/ORM/retention | `docs/architecture/database.md` |
+| Jobs/locks/progress/executors | `docs/architecture/background-jobs.md` |
+| Docker/env/logging/deploy/tests | `docs/operations/deployment.md`, `docs/reference/configuration.md` |
 | Server/service/provisioning/history | `docs/operations/server-management.md`, `docs/reference/protocols.md` |
 | Panel/raw users, quotas, enforcer | `docs/operations/user-management.md` |
 | Export/import/version rules | `docs/operations/database-backup.md` |
 | Cloudflare Worker | `docs/operations/cloudflare-worker.md` |
-| HTTP routes | `docs/reference/api.md` |
+| HTTP routes/OpenAPI/errors | `docs/reference/api.md` |
 | User names/`clientsTable` | `docs/reference/user-names.md` |
 | Connectivity/port hopping | `docs/troubleshooting/` |
 | Upstream links/compatibility/limits | `docs/knowledge/` |
 
 ## Definition of done
 
-- Behavior implemented and tested.
+- Behavior implemented and tested with pytest.
 - Relevant `docs/` pages updated and consistent with code.
 - Tests pass in your development environment (new behavior has tests).
 - No secrets/runtime artifacts staged.

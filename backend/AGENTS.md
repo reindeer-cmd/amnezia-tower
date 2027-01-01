@@ -7,7 +7,7 @@
    and the relevant architecture/operations/reference/knowledge pages linked
    from the docs index (including
    [`docs/knowledge/limitations.md`](../docs/knowledge/limitations.md)).
-2. Inspect `backend/` and `tests/` for the module being changed.
+2. Inspect `backend/` and `backend/tests/` for the module being changed.
 
 ## Layers and module rules
 
@@ -33,14 +33,14 @@
   - `workers.py`: `WorkerManager` for collector/tracker/quota daemon threads.
 - **`backend/domain/`** — pure contracts.
   - `models.py`: Pydantic v2 request/action/response models.
-  - `errors.py`: `AppError` (legacy alias `ManagementError`) with HTTP status.
+  - `errors.py`: `AppError` with HTTP status.
   - `constants.py`: `TOWER_APP_ID`, `TOWER_SCHEMA_VERSION`.
 - **`backend/infrastructure/`** — adapters.
   - `orm.py`: SQLModel table models, engine/session helpers, idempotent
     initialization/migrations. **All data access uses SQLModel/SQLAlchemy
     sessions; do not write raw SQL data queries.** Only SQLite connection
     PRAGMAs/DDL migrations and the backup API may use driver calls.
-  - `config.py`: pydantic-settings `Settings` (all env vars) + `LegacyConfig`.
+  - `config.py`: pydantic-settings `Settings` (all env vars).
   - `logging.py`: console + rotating file logging (`LOG_LEVEL`, `LOG_DIR`,
     `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`).
   - `jobs.py`: SQLModel-backed `JobStore`/locks (`job_locks` PK enforces
@@ -57,7 +57,7 @@
   - `cloudflare.py`: per-server/global Cloudflare settings, Worker JS/deploy/test,
     Xray WS origin sync.
   - `panel_users.py`: unified panel users, assignments, sync/config job runners,
-    quota reconciliation, legacy compatibility wrappers.
+    quota reconciliation, job runner factories.
   - `tracker.py`: tower-side per-server SSH collection into `server_history` and
     history query.
   - `database.py`: tower DB metadata/validation, SQLite backup export, validated
@@ -95,13 +95,14 @@
 
 - Install `requirements-dev.txt` in your own local virtual environment and run
   `python -m pytest`.
-- Backend-layer tests live in `backend/tests/` (activity parsing/scraping,
-  protocol/config helpers, DB portability/tracker/enforcer), ported from the
-  legacy suite. API/DI/job-lock tests live in top-level `tests/test_api.py`.
+- All backend tests live in `backend/tests/`: `test_api.py` (FastAPI/DI/jobs/
+  locks/logging), `test_activity.py` (parsing/scraping/overview/metrics),
+  `test_management.py` (AWG/Xray/Cloudflare helpers), and
+  `test_tower_features.py` (DB portability/tracker/enforcement).
 - Add pytest tests for new backend behavior using temporary SQLite DBs,
   FastAPI `TestClient`, mocks, and pure functions; never use real servers,
   passwords, tokens, private keys, or real IPs in tests.
-- Raise `AppError`/`ManagementError` for expected failures with appropriate HTTP
-  status; avoid leaking secrets in errors/API responses (`_server_public` strips
-  passwords, Cloudflare public view strips tokens).
+- Raise `AppError` for expected failures with appropriate HTTP status; avoid
+  leaking secrets in errors/API responses (`_server_public` strips passwords,
+  Cloudflare public view strips tokens).
 - Do not log SSH passwords, tokens, or policy secrets.

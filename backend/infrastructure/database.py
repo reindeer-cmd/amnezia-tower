@@ -18,7 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
 
 from ..domain.constants import TOWER_APP_ID, TOWER_SCHEMA_VERSION
-from ..domain.errors import ManagementError
+from ..domain.errors import AppError
 from . import core as _core
 from . import orm
 
@@ -50,14 +50,14 @@ def tower_info(db_path: str) -> dict[str, Any]:
 def validate_tower_db(path: str, require_current: bool = True) -> dict[str, Any]:
     """Validate that `path` is an intact Amnezia Tower SQLite database."""
     if not os.path.isfile(path) or os.path.getsize(path) < 100:
-        raise ManagementError("Uploaded file is not a SQLite database", 400)
+        raise AppError("Uploaded file is not a SQLite database", 400)
     try:
         with open(path, "rb") as fh:
             header = fh.read(16)
     except OSError as exc:
-        raise ManagementError(f"Cannot read database file: {exc}", 400) from exc
+        raise AppError(f"Cannot read database file: {exc}", 400) from exc
     if header != b"SQLite format 3\x00":
-        raise ManagementError("Uploaded file is not a SQLite database", 400)
+        raise AppError("Uploaded file is not a SQLite database", 400)
     engine = create_engine(
         f"sqlite:///{os.path.abspath(path)}",
         connect_args={"timeout": 10, "check_same_thread": False},
@@ -67,31 +67,31 @@ def validate_tower_db(path: str, require_current: bool = True) -> dict[str, Any]
         with engine.connect() as conn:
             check = conn.exec_driver_sql("PRAGMA integrity_check").scalar()
             if not check or str(check).lower() != "ok":
-                raise ManagementError("SQLite integrity check failed", 400)
+                raise AppError("SQLite integrity check failed", 400)
         tables = set(inspect(engine).get_table_names())
         required = {"tower_meta", "servers", "panel_users", "panel_user_services", "jobs", "job_locks"}
         if not required.issubset(tables):
-            raise ManagementError("This SQLite file is not an Amnezia Tower database (missing tower tables)", 400)
+            raise AppError("This SQLite file is not an Amnezia Tower database (missing tower tables)", 400)
         with Session(engine) as session:
             meta = {row.key: row.value for row in session.exec(select(orm.TowerMeta)).all()}
         app_id = str(meta.get("app_id") or "")
         if app_id != TOWER_APP_ID:
-            raise ManagementError("This SQLite file is not an Amnezia Tower database (app marker mismatch)", 400)
+            raise AppError("This SQLite file is not an Amnezia Tower database (app marker mismatch)", 400)
         try:
             version = int(meta.get("schema_version") or 0)
         except (TypeError, ValueError) as exc:
-            raise ManagementError("Tower database has an invalid schema version", 400) from exc
+            raise AppError("Tower database has an invalid schema version", 400) from exc
         if require_current and version < TOWER_SCHEMA_VERSION:
-            raise ManagementError(
+            raise AppError(
                 f"Tower database schema version {version} is lower than the required version "
                 f"{TOWER_SCHEMA_VERSION}",
                 409,
             )
         return {"app_id": app_id, "schema_version": version, "tables": sorted(tables)}
-    except ManagementError:
+    except AppError:
         raise
     except SQLAlchemyError as exc:
-        raise ManagementError(f"Invalid or corrupt SQLite database: {exc}", 400) from exc
+        raise AppError(f"Invalid or corrupt SQLite database: {exc}", 400) from exc
     finally:
         engine.dispose()
 
@@ -116,7 +116,7 @@ def export_tower_db(db_path: str) -> tuple[bytes, str, int]:
     """Create a consistent, validated tower SQLite snapshot."""
     info = tower_info(db_path)
     if int(info["schema_version"]) < TOWER_SCHEMA_VERSION:
-        raise ManagementError("Tower database schema version is lower than the running panel", 500)
+        raise AppError("Tower database schema version is lower than the running panel", 500)
     tmp_dir = tempfile.mkdtemp(prefix="tower-export-")
     tmp_path = os.path.join(tmp_dir, "tower.db")
     try:
@@ -134,9 +134,9 @@ def export_tower_db(db_path: str) -> tuple[bytes, str, int]:
 
 def save_import_candidate(data: bytes) -> str:
     if not data:
-        raise ManagementError("No database file uploaded", 400)
+        raise AppError("No database file uploaded", 400)
     if len(data) > 256 * 1024 * 1024:
-        raise ManagementError("Database file is too large (max 256 MB)", 413)
+        raise AppError("Database file is too large (max 256 MB)", 413)
     tmp_dir = tempfile.mkdtemp(prefix="tower-import-")
     path = os.path.join(tmp_dir, "upload.db")
     with open(path, "wb") as fh:
@@ -159,10 +159,10 @@ def import_tower_db(candidate_path: str, db_path: str) -> dict[str, Any]:
         orm.dispose_engine(db_path)
         _copy_database(candidate_path, db_path)
         orm.initialize_database(db_path)
-    except ManagementError:
+    except AppError:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise ManagementError(f"Import failed: {exc}", 400) from exc
+        raise AppError(f"Import failed: {exc}", 400) from exc
     info = tower_info(db_path)
     return {
         "ok": True,

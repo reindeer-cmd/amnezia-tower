@@ -32,7 +32,7 @@ def get_server(db_path: str, server_id: int) -> dict[str, Any]:
     with orm.session_scope(db_path) as session:
         row = session.get(orm.Server, int(server_id))
         if row is None:
-            raise ManagementError("Server not found", 404)
+            raise AppError("Server not found", 404)
         return orm.row_dict(row)
 
 
@@ -58,7 +58,7 @@ def create_server(db_path: str, data: dict[str, Any]) -> dict[str, Any]:
     try:
         detail = probe_server(db_path, server_id)
         return {"server": _server_public(get_server(db_path, server_id)), "probe": detail}
-    except ManagementError as exc:
+    except AppError as exc:
         return {"server": _server_public(get_server(db_path, server_id)), "probe": {"ok": False, "error": exc.message}}
 
 
@@ -72,7 +72,7 @@ def update_server(db_path: str, server_id: int, data: dict[str, Any]) -> dict[st
     with orm.session_scope(db_path) as session:
         row = session.get(orm.Server, int(server_id))
         if row is None:
-            raise ManagementError("Server not found", 404)
+            raise AppError("Server not found", 404)
         row.name = payload["name"]
         row.ssh_host = payload["ssh_host"]
         row.ssh_port = payload["ssh_port"]
@@ -90,7 +90,7 @@ def update_server(db_path: str, server_id: int, data: dict[str, Any]) -> dict[st
         session.commit()
     try:
         probe_server(db_path, server_id)
-    except ManagementError:
+    except AppError:
         pass
     return _server_public(get_server(db_path, server_id))
 
@@ -99,7 +99,7 @@ def delete_server(db_path: str, server_id: int) -> None:
     with orm.session_scope(db_path) as session:
         row = session.get(orm.Server, int(server_id))
         if row is None:
-            raise ManagementError("Server not found", 404)
+            raise AppError("Server not found", 404)
         session.execute(delete(orm.ManagedClient).where(orm.ManagedClient.server_id == int(server_id)))
         session.execute(delete(orm.ServerHistory).where(orm.ServerHistory.server_id == int(server_id)))
         session.delete(row)
@@ -196,12 +196,12 @@ def create_user(db_path: str, server_id: int, name: str, protocol: str = "awg") 
         return _create_xray_user(db_path, server_id, name)
     name = (name or "").strip()
     if not name or len(name) > 80 or "\n" in name:
-        raise ManagementError("Valid user name required")
+        raise AppError("Valid user name required")
     with _lock_for(server_id):
         server = get_server(db_path, server_id)
         detail = probe_server_from_server(server)
         if not detail.get("container_exists"):
-            raise ManagementError(detail.get("error") or "AWG container not found")
+            raise AppError(detail.get("error") or "AWG container not found")
         parsed = detail["parsed"]
         iface = parsed["interface"]
         clients = detail.get("clients_table") or []
@@ -251,11 +251,11 @@ def get_user_config(db_path: str, server_id: int, client_id: str, protocol: str 
     managed = _managed_map(db_path, server_id)
     client = managed.get(client_id)
     if not client:
-        raise ManagementError("No private key stored for this user (created outside dashboard). "
+        raise AppError("No private key stored for this user (created outside dashboard). "
                               "Use Reset keys to generate a new config.", 409)
     detail = probe_server_from_server(server)
     if not detail.get("container_exists"):
-        raise ManagementError(detail.get("error") or "AWG container not found")
+        raise AppError(detail.get("error") or "AWG container not found")
     _ensure_server_public_key(server, detail)
     return {
         "user": {
@@ -271,17 +271,17 @@ def rename_user(db_path: str, server_id: int, client_id: str, name: str, protoco
         return _rename_xray_user(db_path, server_id, client_id, name)
     name = (name or "").strip()
     if not name or len(name) > 80 or "\n" in name:
-        raise ManagementError("Valid user name required")
+        raise AppError("Valid user name required")
     with _lock_for(server_id):
         server = get_server(db_path, server_id)
         detail = probe_server_from_server(server)
         if not detail.get("container_exists"):
-            raise ManagementError(detail.get("error") or "AWG container not found")
+            raise AppError(detail.get("error") or "AWG container not found")
         clients = detail.get("clients_table") or []
         if not any(c.get("clientId") == client_id for c in clients):
             peers = detail.get("parsed", {}).get("peers", [])
             if not any(p.get("PublicKey") == client_id for p in peers):
-                raise ManagementError("User not found", 404)
+                raise AppError("User not found", 404)
             clients.append({"clientId": client_id, "name": name, "allowed_ips": "", "creationDate": "",
                             "dataReceived": "", "dataSent": ""})
         else:
@@ -309,7 +309,7 @@ def delete_user(db_path: str, server_id: int, client_id: str, protocol: str = "a
         server = get_server(db_path, server_id)
         detail = probe_server_from_server(server)
         if not detail.get("container_exists"):
-            raise ManagementError(detail.get("error") or "AWG container not found")
+            raise AppError(detail.get("error") or "AWG container not found")
         parsed = detail["parsed"]
         parsed["peers"] = [p for p in parsed.get("peers", []) if p.get("PublicKey") != client_id]
         clients = [c for c in (detail.get("clients_table") or []) if c.get("clientId") != client_id]
@@ -331,12 +331,12 @@ def reset_user_config(db_path: str, server_id: int, client_id: str, protocol: st
         server = get_server(db_path, server_id)
         detail = probe_server_from_server(server)
         if not detail.get("container_exists"):
-            raise ManagementError(detail.get("error") or "AWG container not found")
+            raise AppError(detail.get("error") or "AWG container not found")
         parsed = detail["parsed"]
         _ensure_server_public_key(server, detail)
         target = next((p for p in parsed.get("peers", []) if p.get("PublicKey") == client_id), None)
         if target is None:
-            raise ManagementError("User not found", 404)
+            raise AppError("User not found", 404)
         clients = detail.get("clients_table") or []
         old_entry = next((c for c in clients if c.get("clientId") == client_id), None)
         allowed = target.get("AllowedIPs", "")
@@ -403,7 +403,7 @@ def collect_remote_monitor(db_path: str) -> dict[str, Any] | None:
     """Fetch AWG dump + clientsTable from the first configured server over SSH.
 
     Returns None when no servers are configured yet.
-    Raises ManagementError on SSH/container failure.
+    Raises AppError on SSH/container failure.
     """
     server = _pick_monitor_server(db_path)
     if server is None:

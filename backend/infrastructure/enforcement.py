@@ -31,7 +31,7 @@ def build_server_policy(db_path: str, server_id: int) -> dict[str, Any]:
     with orm.session_scope(db_path) as session:
         server_row = session.get(orm.Server, int(server_id))
         if server_row is None:
-            raise ManagementError("Server not found", 404)
+            raise AppError("Server not found", 404)
         server = orm.row_dict(server_row)
         assignments = session.exec(
             select(orm.PanelUserService)

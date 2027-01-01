@@ -8,16 +8,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from backend.domain.errors import ManagementError
-
 from fastapi.testclient import TestClient
 
 from backend.api.app import create_app
 from backend.application import servers as app_server_use_cases
 from backend.application import services as app_service_use_cases
+from backend.domain.errors import AppError
 from backend.domain.models import JobSpec, LockTarget
 from backend.infrastructure.config import Settings
-from tests.conftest import wait_for_job
+from backend.tests.conftest import wait_for_job
 
 
 def _auth_header(user: str, password: str) -> dict[str, str]:
@@ -302,7 +301,7 @@ def test_concurrent_lock_claims_are_atomic(app) -> None:
                 locks=[("server", "9")],
             )
             return "claimed"
-        except ManagementError as exc:
+        except AppError as exc:
             assert exc.status == 409
             return "blocked"
 

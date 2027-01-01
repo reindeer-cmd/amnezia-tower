@@ -26,7 +26,7 @@ disabled, direct REALITY configs are used.
 
 ## Actions/API
 
-- Legacy global settings API (seeded row id 1): `GET /api/cloudflare`,
+- Global settings API (seeded row id 1): `GET /api/cloudflare`,
   `PATCH/POST /api/cloudflare` (synchronous settings update), and
   `POST /api/cloudflare/deploy` / `POST /api/cloudflare/test` which now return
   `202 {"job": ...}` background jobs (optional body `{"server_id": N}`; deploy

@@ -1,4 +1,4 @@
-"""Ported legacy tower feature tests (DB portability, tracker, enforcement)."""
+"""Backend tower feature tests (DB portability, tracker, enforcement)."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ from sqlalchemy import Column, Integer, MetaData, Table, create_engine
 from sqlmodel import select
 
 from backend.domain import constants as tower_constants
-from backend.domain.errors import ManagementError
+from backend.domain.errors import AppError
 from backend.infrastructure import (
     database as db_ops,
     enforcement,
@@ -64,10 +64,10 @@ def test_import_rejects_foreign_sqlite(tmp_path: Path) -> None:
     Table("x", metadata, Column("id", Integer, primary_key=True))
     metadata.create_all(engine)
     engine.dispose()
-    with pytest.raises(ManagementError) as exc_info:
+    with pytest.raises(AppError) as exc_info:
         db_ops.validate_tower_db(str(foreign))
     assert "not an Amnezia Tower" in exc_info.value.message
-    with pytest.raises(ManagementError):
+    with pytest.raises(AppError):
         db_ops.save_import_candidate(foreign.read_bytes())
 
 
@@ -81,7 +81,7 @@ def test_import_rejects_lower_schema_version(tower_db: str, tmp_path: Path) -> N
         row.value = "1"
         session.add(row)
         session.commit()
-    with pytest.raises(ManagementError) as exc_info:
+    with pytest.raises(AppError) as exc_info:
         db_ops.validate_tower_db(str(lower), require_current=True)
     assert exc_info.value.status == 409
     assert "lower" in exc_info.value.message
@@ -89,7 +89,7 @@ def test_import_rejects_lower_schema_version(tower_db: str, tmp_path: Path) -> N
     target = str(tmp_path / "target.db")
     orm.initialize_database(target)
     create_server(target, "Original")
-    with pytest.raises(ManagementError):
+    with pytest.raises(AppError):
         db_ops.import_tower_db(str(lower), target)
     names = [s["name"] for s in server_ops.list_servers(target)]
     assert names == ["Original"]
@@ -200,7 +200,7 @@ def test_record_and_query_history(tower_db: str) -> None:
     servers = server_ops.list_servers(tower_db)
     assert servers[0]["tracker_reachable"] == 1
     assert servers[0]["last_seen"] == now
-    with pytest.raises(ManagementError):
+    with pytest.raises(AppError):
         tracker.get_server_history(tower_db, sid, "bad-range")
 
 

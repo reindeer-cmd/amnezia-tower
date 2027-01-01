@@ -55,7 +55,7 @@ SQLModel table classes in `orm.py` mirror the tables below:
 - `managed_clients` — private keys/PSKs for AWG users created by the tower so
   configs/QRs can be regenerated.
 - `server_services` — per-server service enable/config JSON.
-- `cloudflare_settings` — per-server Cloudflare config (legacy global row id 1
+- `cloudflare_settings` — per-server Cloudflare config (global seed row id 1
   seeds servers); stores API token internally, never returned by public API.
 
 ### Users and jobs
@@ -87,9 +87,9 @@ SQLModel table classes in `orm.py` mirror the tables below:
 - `error`
 
 Retention is controlled by `RETENTION_DAYS`; cleanup happens during tracker
-writes and legacy activity scraping.
+writes and activity scraping.
 
-### Legacy activity history
+### Activity history
 
 - `peers` — current/last state per AWG public key (includes `last_active` and
   `name_source`).

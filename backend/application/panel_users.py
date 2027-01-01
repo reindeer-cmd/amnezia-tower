@@ -13,7 +13,6 @@ from ..domain.models import (
     PanelUserUpdate,
 )
 from ..infrastructure import panel_users as ops
-from ..infrastructure.jobs import JobContext
 from .jobs import JobService
 
 _ALIASES = {
@@ -100,7 +99,7 @@ class PanelUserUseCases:
         pre_locks = self._locks_from_raw_assignments(data.get("assignments"))
         if pre_locks:
             self.jobs.check_locks(pre_locks)
-        result = ops.create_panel_user(self.db_path, data, submit_job=False)
+        result = ops.create_panel_user(self.db_path, data)
         user = result["user"]
         uid = int(user["id"])
         locks = self._sync_locks(uid, user)
@@ -119,7 +118,7 @@ class PanelUserUseCases:
         if "assignments" in data:
             pre_locks.extend(self._locks_from_raw_assignments(data.get("assignments") or []))
         self.jobs.check_locks(pre_locks)
-        result = ops.update_panel_user(self.db_path, uid, data, submit_job=False)
+        result = ops.update_panel_user(self.db_path, uid, data)
         user = result["user"]
         locks = self._sync_locks(uid, user)
         job = self._submit_sync(uid, "update", locks)
@@ -144,10 +143,6 @@ class PanelUserUseCases:
         sid = int(payload.server_id)
         key = f"{sid}:{service}:{uid}"
         runner = ops.make_config_job_runner(self.db_path, uid, sid, service)
-
-        def wrapped(ctx: JobContext) -> Any:
-            return runner(ctx)
-
         return self.jobs.submit(
             JobSpec(
                 kind="config",
@@ -156,7 +151,7 @@ class PanelUserUseCases:
                 target_key=key,
                 locks=[LockTarget(target_type="config", target_key=key)],
             ),
-            wrapped,
+            runner,
         )
 
     # ------------------------------------------------------------------

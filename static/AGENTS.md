@@ -30,8 +30,8 @@
 - Keep existing visual patterns/classes (`card`, `ghost-btn`, `primary-btn`,
   `badge`, `service-tab`, `job-progress`, etc.) and mobile-friendly layouts.
 - Jobs tray/modal and polling live in `jobs.js`; app init/hooks are in
-  `main.js`; view switching/sidebar is in `workspace.js`. The legacy activity
-  view script is `static/app.js` (loaded by `index.html` alongside the modules).
+  `main.js`; view switching/sidebar is in `workspace.js`. The activity view
+  script is `static/app.js` (loaded by `index.html` alongside the modules).
 - Database export/import UI is in `database.js`; binary download/upload uses raw
   `fetch` because responses are files, not JSON.
 

@@ -1,7 +1,7 @@
 """Persisted background jobs, progress and multi-entity locking (SQLModel ORM).
 
-Application use cases submit jobs through the application ``JobService``; the
-module-level functions are a compatibility adapter for older internal callers.
+Application use cases submit jobs through the application ``JobService`` and
+this store handles persistence, locks, progress and recovery.
 
 Locking model
 -------------
@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import logging
-import threading
 import time
 from typing import Any, Callable, Iterable
 
@@ -24,12 +23,11 @@ from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
-from ..domain.errors import ManagementError
+from ..domain.errors import AppError
 from . import orm
 
 _LOG = logging.getLogger("amnezia.jobs")
 ACTIVE_STATUSES = ("queued", "running")
-_START_LOCK = threading.Lock()
 
 
 def _normalize_locks(
@@ -60,7 +58,7 @@ def _normalize_locks(
         else:
             add(getattr(item, "target_type", None), getattr(item, "target_key", None))
     if not result:
-        raise ManagementError("A background job must declare at least one entity lock", 500)
+        raise AppError("A background job must declare at least one entity lock", 500)
     return result
 
 
@@ -146,7 +144,7 @@ class JobStore:
         with orm.session_scope(self.db_path) as session:
             job = session.get(orm.Job, int(job_id))
             if job is None:
-                raise ManagementError("Job not found", 404)
+                raise AppError("Job not found", 404)
             locks = self._locks_map(session, [int(job_id)]).get(int(job_id))
             return _job_to_dict(job, locks=locks, include_result=include_result)
 
@@ -189,7 +187,7 @@ class JobStore:
             ).first()
             if job is not None:
                 return job
-        # Fallback for legacy rows created before lock metadata existed.
+        # Fallback for rows created without lock metadata.
         fallback = select(orm.Job).where(orm.Job.status.in_(ACTIVE_STATUSES))
         if target_key is not None:
             fallback = fallback.where(
@@ -211,9 +209,9 @@ class JobStore:
             locks = self._locks_map(session, [int(job.id)]).get(int(job.id))
             return _job_to_dict(job, locks=locks, include_result=False)
 
-    def _busy_error(self, target_type: str, target_key: str, job: Any) -> ManagementError:
+    def _busy_error(self, target_type: str, target_key: str, job: Any) -> AppError:
         msg = job.message or job.action or "job running"
-        return ManagementError(
+        return AppError(
             f"{target_type} '{target_key}' is busy: {msg} (job #{job.id})",
             409,
         )
@@ -251,7 +249,7 @@ class JobStore:
                         .limit(1)
                     ).first()
                     if active is not None:
-                        raise ManagementError(
+                        raise AppError(
                             f"Wait for active job #{active.id} to finish before starting this action",
                             409,
                         )
@@ -300,7 +298,7 @@ class JobStore:
                     conflict = self._active_for_lock(session, lock_type, lock_key)
                     if conflict is not None:
                         raise self._busy_error(lock_type, lock_key, conflict) from exc
-            raise ManagementError("One of the target entities is busy", 409) from exc
+            raise AppError("One of the target entities is busy", 409) from exc
 
     def update_job(self, job_id: int, progress: int, message: str) -> None:
         progress = max(0, min(99, int(progress)))
@@ -411,75 +409,10 @@ def run_job_callable(
     except Exception as exc:  # noqa: BLE001
         message = getattr(exc, "message", str(exc)) or exc.__class__.__name__
         store.finish_job(job_id, "failed", error=str(message)[:1000], meta=meta)
-        if isinstance(exc, ManagementError):
+        if isinstance(exc, AppError):
             log.warning("job #%s failed action=%s: %s", job_id, (meta or {}).get("action"), message)
         else:
             log.exception("job #%s crashed action=%s", job_id, (meta or {}).get("action"))
-
-
-def _run_job(db_path: str, job_id: int, runner: Callable[[JobContext], Any]) -> None:
-    run_job_callable(JobStore(db_path), job_id, runner)
-
-
-# ---------------------------------------------------------------------------
-# Compatibility API (used by operation adapters and internal callers)
-# ---------------------------------------------------------------------------
-
-
-def recover_jobs(db_path: str) -> None:
-    JobStore(db_path).recover_jobs()
-
-
-def active_job(db_path: str, target_type: str, target_key: str | None = None) -> dict[str, Any] | None:
-    return JobStore(db_path).active_job(target_type, target_key)
-
-
-def check_locked(db_path: str, target_type: str, target_key: str) -> None:
-    JobStore(db_path).check_locked(target_type, target_key)
-
-
-def check_locks(db_path: str, locks: Iterable[Any]) -> None:
-    JobStore(db_path).check_locks(locks)
-
-
-def get_job(db_path: str, job_id: int, include_result: bool = True) -> dict[str, Any]:
-    return JobStore(db_path).get_job(job_id, include_result=include_result)
-
-
-def list_jobs(db_path: str, limit: int = 30) -> list[dict[str, Any]]:
-    return JobStore(db_path).list_jobs(limit)
-
-
-def start_job(
-    db_path: str,
-    *,
-    target_type: str,
-    target_key: str,
-    action: str,
-    kind: str,
-    runner: Callable[[JobContext], Any],
-    locks: Iterable[Any] | None = None,
-    exclusive: bool = False,
-) -> dict[str, Any]:
-    """Legacy entrypoint: claim a job and run it in a dedicated daemon thread."""
-    store = JobStore(db_path)
-    with _START_LOCK:
-        job_id = store.claim_job(
-            kind=kind,
-            target_type=target_type,
-            target_key=str(target_key),
-            action=action,
-            locks=locks,
-            exclusive=exclusive,
-        )
-    thread = threading.Thread(
-        target=_run_job,
-        args=(db_path, job_id, runner),
-        daemon=True,
-        name=f"job-{job_id}",
-    )
-    thread.start()
-    return store.get_job(job_id, include_result=False)
 
 
 __all__ = [
@@ -487,11 +420,4 @@ __all__ = [
     "JobContext",
     "ACTIVE_STATUSES",
     "run_job_callable",
-    "recover_jobs",
-    "active_job",
-    "check_locked",
-    "check_locks",
-    "get_job",
-    "list_jobs",
-    "start_job",
 ]

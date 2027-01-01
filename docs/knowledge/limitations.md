@@ -7,7 +7,7 @@
   and can reach the server.
 - Server history retention is `RETENTION_DAYS` (default 30 days); samples are
   downsampled for API responses by range.
-- Legacy activity overview (`/api/overview`, `/metrics`) only monitors the
+- Activity overview (`/api/overview`, `/metrics`) only monitors the
   first configured server, while the per-server tracker covers all servers.
 
 ## Panel users and enforcement

@@ -1,8 +1,6 @@
-#!/usr/bin/env python3
-"""SSH-based AmneziaWG server, config and user management for the dashboard.
+"""SSH transport, validation, QR/config encoding and shared service config helpers.
 
-Uses the system ssh/sshpass client inside the dashboard container. Requires no
-third-party Python packages.
+Uses the system ssh/sshpass client inside the dashboard container.
 """
 from __future__ import annotations
 
@@ -24,7 +22,7 @@ import zlib
 from typing import Any
 
 from ..domain.constants import TOWER_APP_ID, TOWER_SCHEMA_VERSION
-from ..domain.errors import AppError, ManagementError
+from ..domain.errors import AppError
 from . import orm
 
 AWG_PARAM_KEYS = [
@@ -83,12 +81,12 @@ def _run_ssh(server: dict[str, Any], script: str, timeout: int = 30) -> str:
             cmd, input=script, text=True, capture_output=True, timeout=timeout, env=env
         )
     except subprocess.TimeoutExpired as exc:
-        raise ManagementError(f"SSH timeout after {timeout}s") from exc
+        raise AppError(f"SSH timeout after {timeout}s") from exc
     except FileNotFoundError as exc:
-        raise ManagementError("sshpass/ssh not available in the dashboard image") from exc
+        raise AppError("sshpass/ssh not available in the dashboard image") from exc
     if proc.returncode != 0:
         msg = (proc.stderr or proc.stdout or f"ssh failed with exit {proc.returncode}").strip()
-        raise ManagementError(msg[-800:])
+        raise AppError(msg[-800:])
     return proc.stdout
 
 
@@ -140,29 +138,29 @@ def _validate_server_payload(data: dict[str, Any], existing: dict[str, Any] | No
     else:
         xray_endpoint_port = int(xray_endpoint_port_raw)
     if not name:
-        raise ManagementError("Server name is required")
+        raise AppError("Server name is required")
     if not ssh_host or not HOST_RE.match(ssh_host):
-        raise ManagementError("Valid SSH host is required")
+        raise AppError("Valid SSH host is required")
     if not ssh_user:
-        raise ManagementError("SSH user is required")
+        raise AppError("SSH user is required")
     if not ssh_password and not (existing and existing.get("ssh_password")):
-        raise ManagementError("SSH password is required")
+        raise AppError("SSH password is required")
     if not (1 <= ssh_port <= 65535):
-        raise ManagementError("SSH port must be 1-65535")
+        raise AppError("SSH port must be 1-65535")
     if not CONTAINER_RE.match(container):
-        raise ManagementError("Invalid container name")
+        raise AppError("Invalid container name")
     if not CONTAINER_RE.match(xray_container):
-        raise ManagementError("Invalid Xray container name")
+        raise AppError("Invalid Xray container name")
     if xray_endpoint_host and not HOST_RE.match(xray_endpoint_host):
-        raise ManagementError("Invalid Xray client endpoint override host")
+        raise AppError("Invalid Xray client endpoint override host")
     if xray_endpoint_port is not None and not (1 <= int(xray_endpoint_port) <= 65535):
-        raise ManagementError("Invalid Xray client endpoint override port")
+        raise AppError("Invalid Xray client endpoint override port")
     if client_endpoint_host and not HOST_RE.match(client_endpoint_host):
-        raise ManagementError("Invalid client endpoint override host")
+        raise AppError("Invalid client endpoint override host")
     if client_endpoint_port is not None and not (1 <= int(client_endpoint_port) <= 65535):
-        raise ManagementError("Invalid client endpoint override port")
+        raise AppError("Invalid client endpoint override port")
     if not client_dns or len(client_dns) > 120:
-        raise ManagementError("Invalid client DNS value")
+        raise AppError("Invalid client DNS value")
     return {
         "name": name,
         "ssh_host": ssh_host,
@@ -415,7 +413,7 @@ def get_server(db_path: str, server_id: int) -> dict[str, Any]:
     with orm.session_scope(db_path) as session:
         server = session.get(orm.Server, int(server_id))
         if server is None:
-            raise ManagementError("Server not found", 404)
+            raise AppError("Server not found", 404)
         result = orm.row_dict(server)
         assert result is not None
         return result

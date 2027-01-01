@@ -75,13 +75,13 @@ def _ensure_server_public_key(server: dict[str, Any], detail: dict[str, Any]) ->
     iface = detail.get("interface") or (detail.get("parsed") or {}).get("interface") or {}
     priv = str(iface.get("PrivateKey") or "").strip()
     if not priv:
-        raise ManagementError("Server private key not found in AWG config")
+        raise AppError("Server private key not found in AWG config")
     script = _header().format(container=_sh_quote(server["container"])) + f"""
 printf '%s' {_sh_quote(priv)} | $SUDO docker exec -i "$C_NAME" awg pubkey
 """
     pub = _run_ssh(server, script, timeout=25).strip().splitlines()[-1].strip()
     if not pub:
-        raise ManagementError("Failed to derive server public key")
+        raise AppError("Failed to derive server public key")
     detail["server_public_key"] = pub
     return pub
 
@@ -103,7 +103,7 @@ printf '\n::END::\n'
 '''
     try:
         out = _run_ssh(server, script, timeout=25)
-    except ManagementError as exc:
+    except AppError as exc:
         _save_probe(db_path, server_id, "error", exc.message)
         raise
     sections: dict[str, str] = {}
@@ -275,7 +275,7 @@ printf 'PRIV=%s\nPUB=%s\nPSK=%s\n' "$PRIV" "$PUB" "$PSK"
                 k, v = line.split("=", 1)
                 vals[k.strip()] = v.strip()
         if not vals.get("PRIV") or not vals.get("PUB"):
-            raise ManagementError("Failed to generate server keys")
+            raise AppError("Failed to generate server keys")
         params = _default_awg_params()
         iface = {
             "PrivateKey": vals["PRIV"],
@@ -325,7 +325,7 @@ def _next_client_ip(parsed: dict[str, Any], subnet: str) -> str:
     for last in range(1, 255):
         if last not in used:
             return f"{base_prefix}.{last}"
-    raise ManagementError("No free client IP addresses in subnet")
+    raise AppError("No free client IP addresses in subnet")
 
 def _generate_remote_keys(server: dict[str, Any]) -> tuple[str, str, str]:
     container = server["container"]
@@ -343,7 +343,7 @@ printf 'PRIV=%s\nPUB=%s\nPSK=%s\n' "$PRIV" "$PUB" "$PSK"
             k, v = line.split("=", 1)
             vals[k.strip()] = v.strip()
     if not vals.get("PRIV") or not vals.get("PUB") or not vals.get("PSK"):
-        raise ManagementError("Failed to generate client keys")
+        raise AppError("Failed to generate client keys")
     return vals["PRIV"], vals["PUB"], vals["PSK"]
 
 def _write_remote_awg(server: dict[str, Any], config_text: str, clients_table: list[dict[str, Any]]) -> None:
@@ -368,7 +368,7 @@ def _read_remote_state(server: dict[str, Any]) -> tuple[dict[str, Any], list[dic
     """Return parsed awg config, clientsTable list, server pubkey, raw clients json."""
     detail = probe_server_from_server(server)
     if not detail.get("container_exists"):
-        raise ManagementError(detail.get("error") or "AWG container not found")
+        raise AppError(detail.get("error") or "AWG container not found")
     raw_config = detail.get("raw_config") or ""
     parsed = parse_awg_config(raw_config)
     clients = detail.get("clients_table") or []
@@ -454,7 +454,7 @@ def _endpoint_for_client(server: dict[str, Any], detail: dict[str, Any]) -> tupl
     host = server.get("client_endpoint_host") or server["ssh_host"]
     port = server.get("client_endpoint_port") or detail.get("listen_port") or server.get("detected_port") or 0
     if not port:
-        raise ManagementError("Could not determine AWG port")
+        raise AppError("Could not determine AWG port")
     return str(host), int(port)
 
 def _awg_param_values(iface: dict[str, str]) -> dict[str, str]:
@@ -496,7 +496,7 @@ def _amnezia_client_config(server: dict[str, Any], detail: dict[str, Any], clien
     psk = client["psk"]
     server_pub = detail.get("server_public_key") or ""
     if not server_pub:
-        raise ManagementError("Server public key not found")
+        raise AppError("Server public key not found")
     client_ip = client["allowed_ip"]
     native = _client_native_config(server, detail, client_ip, private_key, public_key, psk, server_pub)
     dns = str(server.get("client_dns") or "1.1.1.1, 8.8.8.8")

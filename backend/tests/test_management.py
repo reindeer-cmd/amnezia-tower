@@ -1,4 +1,4 @@
-"""Ported legacy management tests (AWG/Xray configs and Cloudflare helpers)."""
+"""Backend management tests (AWG/Xray configs and Cloudflare helpers)."""
 from __future__ import annotations
 
 import base64

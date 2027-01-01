@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import math
 import re
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
@@ -46,10 +45,6 @@ HISTORY_BUCKET_SECONDS = {
     "30d": 7200,
 }
 MAX_HISTORY_POINTS = 400
-
-_TRACKER_THREAD: threading.Thread | None = None
-_TRACKER_STOP = threading.Event()
-
 
 def _int(value: Any, default: int = 0) -> int:
     try:
@@ -393,14 +388,14 @@ def _series_point(row: Any) -> dict[str, Any]:
 def get_server_history(db_path: str, server_id: int, range_key: str = "24h") -> dict[str, Any]:
     range_key = (range_key or "24h").lower()
     if range_key not in HISTORY_RANGES:
-        raise ManagementError("Unknown history range (use 1h, 6h, 24h, 7d, 30d)", 400)
+        raise AppError("Unknown history range (use 1h, 6h, 24h, 7d, 30d)", 400)
     now = int(time.time())
     window = HISTORY_RANGES[range_key]
     cutoff = now - window
     with orm.session_scope(db_path) as session:
         server = session.get(orm.Server, int(server_id))
         if server is None:
-            raise ManagementError("Server not found", 404)
+            raise AppError("Server not found", 404)
         server_name = server.name
         history_rows = session.exec(
             select(orm.ServerHistory)
@@ -444,23 +439,3 @@ def get_server_history(db_path: str, server_id: int, range_key: str = "24h") -> 
         "latest": latest_public,
         "series": series,
     }
-
-
-def start_tracker_worker(db_path: str, interval: int = 60, retention_days: int = 30) -> threading.Thread:
-    global _TRACKER_THREAD
-    if _TRACKER_THREAD is not None and _TRACKER_THREAD.is_alive():
-        return _TRACKER_THREAD
-
-    def loop() -> None:
-        while not _TRACKER_STOP.is_set():
-            started = time.time()
-            try:
-                collect_once(db_path, retention_days=retention_days)
-            except Exception:
-                pass
-            elapsed = time.time() - started
-            _TRACKER_STOP.wait(max(5.0, interval - elapsed))
-
-    _TRACKER_THREAD = threading.Thread(target=loop, daemon=True, name="tower-tracker")
-    _TRACKER_THREAD.start()
-    return _TRACKER_THREAD

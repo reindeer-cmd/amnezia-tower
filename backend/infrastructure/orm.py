@@ -16,7 +16,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 from ..domain.constants import TOWER_APP_ID, TOWER_SCHEMA_VERSION
-from ..domain.errors import ManagementError
+from ..domain.errors import AppError
 
 
 class TowerMeta(SQLModel, table=True):
@@ -350,7 +350,7 @@ def initialize_database(db_path: str) -> None:
     with session_scope(db_path) as session:
         meta = {row.key: row.value for row in session.exec(select(TowerMeta)).all()}
         if meta.get("app_id") and meta["app_id"] != TOWER_APP_ID:
-            raise ManagementError("This SQLite file is not an Amnezia Tower database", 409)
+            raise AppError("This SQLite file is not an Amnezia Tower database", 409)
         app_row = session.get(TowerMeta, "app_id")
         if app_row is None:
             session.add(TowerMeta(key="app_id", value=TOWER_APP_ID))

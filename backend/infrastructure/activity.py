@@ -1,9 +1,7 @@
-"""Legacy activity collector, AWG dump parsing, overview and Prometheus metrics.
+"""Activity parsing, collection helpers, overview and Prometheus metrics.
 
-This is the infrastructure/activity adapter. Pure parsing helpers live here so
-existing compatibility imports continue to work; worker orchestration lives in
-``backend.application.activity`` and FastAPI routes live in
-``backend.api.routers.activity``.
+This is the infrastructure/activity adapter used by the application activity
+service and FastAPI routes.
 """
 from __future__ import annotations
 
@@ -29,7 +27,7 @@ from sqlmodel import select
 from . import core as _core
 from . import orm
 from . import servers as _servers
-from .config import LegacyConfig as Config
+from .config import Settings
 
 LOG = logging.getLogger("amnezia.activity")
 _REMOTE_MON_CACHE: dict[str, Any] = {"ts": 0.0, "clients_text": ""}
@@ -130,7 +128,7 @@ def parse_clients_table(text: str) -> list[dict[str, Any]]:
     Current format is an array of clients:
       [{"clientId": "<public key / UUID>",
         "userData": {"clientName": "Alice", "allowed_ips": "10.8.1.2/32"}}]
-    Legacy installations used an object keyed by clientId with userData values.
+    Older installations used an object keyed by clientId with userData values.
     """
     try:
         data = json.loads(text)
@@ -561,13 +559,13 @@ def docker_exec_awg(socket_path: str, container: str, cmd: list[str]) -> str:
     return output
 
 
-def collect_all(cfg: Config) -> list[dict[str, Any]]:
+def collect_all(settings: Settings) -> list[dict[str, Any]]:
     """Collect `awg show all dump` from all configured containers."""
-    if cfg.dump_command:
-        name = cfg.containers[0] if cfg.containers else "awg"
+    if settings.awg_dump_command:
+        name = settings.containers[0] if settings.containers else "awg"
         try:
             proc = subprocess.run(
-                cfg.dump_command,
+                settings.awg_dump_command,
                 shell=True,
                 capture_output=True,
                 text=True,
@@ -582,25 +580,25 @@ def collect_all(cfg: Config) -> list[dict[str, Any]]:
 
     # Prefer the first configured SSH server when the dashboard runs locally.
     try:
-        remote = _servers.collect_remote_monitor(cfg.db_path)
+        remote = _servers.collect_remote_monitor(settings.dashboard_db)
         if remote is not None:
             with _REMOTE_MON_LOCK:
                 _REMOTE_MON_CACHE["ts"] = time.time()
                 _REMOTE_MON_CACHE["clients_text"] = remote.get("clients_text") or ""
             if remote.get("error"):
-                return [{"container": remote.get("container") or cfg.containers[0],
+                return [{"container": remote.get("container") or settings.containers[0],
                          "dump": None, "error": remote["error"]}]
-            return [{"container": remote.get("container") or cfg.containers[0],
+            return [{"container": remote.get("container") or settings.containers[0],
                      "dump": remote.get("dump"), "error": None}]
     except Exception as exc:  # noqa: BLE001
         LOG.debug("remote monitor failed: %s", exc)
-        if _servers.has_servers(cfg.db_path):
-            return [{"container": cfg.containers[0], "dump": None, "error": str(exc)}]
+        if _servers.has_servers(settings.dashboard_db):
+            return [{"container": settings.containers[0], "dump": None, "error": str(exc)}]
 
     results: list[dict[str, Any]] = []
-    for container in cfg.containers:
+    for container in settings.containers:
         try:
-            dump = docker_exec_awg(cfg.docker_socket, container, ["awg", "show", "all", "dump"])
+            dump = docker_exec_awg(settings.docker_socket, container, ["awg", "show", "all", "dump"])
             results.append({"container": container, "dump": dump, "error": None})
         except Exception as exc:  # noqa: BLE001
             results.append({"container": container, "dump": None, "error": str(exc)})
@@ -625,17 +623,17 @@ def container_clients_path(container: str) -> str:
     return f"/opt/amnezia/{folder}/clientsTable"
 
 
-def collect_server_clients(cfg: Config) -> list[dict[str, Any]]:
+def collect_server_clients(settings: Settings) -> list[dict[str, Any]]:
     """Best-effort load of client names from Amnezia's clientsTable.
 
     Uses AWG_CLIENTS_COMMAND when configured, otherwise reads clientsTable via
     the Docker API from each configured container. Never raises; returns [] when
     names are unavailable so scraping continues with fallback names.
     """
-    if cfg.clients_command:
+    if settings.awg_clients_command:
         try:
             proc = subprocess.run(
-                cfg.clients_command,
+                settings.awg_clients_command,
                 shell=True,
                 capture_output=True,
                 text=True,
@@ -651,14 +649,14 @@ def collect_server_clients(cfg: Config) -> list[dict[str, Any]]:
         return parse_clients_table(proc.stdout)
 
     # Local dashboard polling a remote server over SSH.
-    if _servers.has_servers(cfg.db_path):
+    if _servers.has_servers(settings.dashboard_db):
         with _REMOTE_MON_LOCK:
             cached = _REMOTE_MON_CACHE.get("clients_text") or ""
             fresh = (time.time() - float(_REMOTE_MON_CACHE.get("ts") or 0)) < 60
         if fresh and cached:
             return parse_clients_table(cached)
         try:
-            remote = _servers.collect_remote_monitor(cfg.db_path)
+            remote = _servers.collect_remote_monitor(settings.dashboard_db)
             if remote is not None:
                 text = remote.get("clients_text") or ""
                 with _REMOTE_MON_LOCK:
@@ -669,10 +667,10 @@ def collect_server_clients(cfg: Config) -> list[dict[str, Any]]:
             LOG.debug("remote clientsTable failed: %s", exc)
 
     entries: list[dict[str, Any]] = []
-    for container in cfg.containers:
-        path = cfg.clients_path or container_clients_path(container)
+    for container in settings.containers:
+        path = settings.awg_clients_path or container_clients_path(container)
         try:
-            text = docker_exec_awg(cfg.docker_socket, container, ["cat", path])
+            text = docker_exec_awg(settings.docker_socket, container, ["cat", path])
         except Exception as exc:  # noqa: BLE001
             LOG.debug("clientsTable unavailable for %s (%s): %s", container, path, exc)
             continue

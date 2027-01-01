@@ -22,7 +22,7 @@ Basic auth (`DASHBOARD_USER`/`DASHBOARD_PASSWORD`).
 | GET | `/static/...` | Static assets |
 | GET | `/healthz` | `{"ok": true}` (always public) |
 | GET | `/docs`, `/redoc`, `/openapi.json` | Swagger/ReDoc/OpenAPI schema |
-| GET | `/api/overview?range=1h\|6h\|24h\|7d\|30d` | Legacy activity overview for first server |
+| GET | `/api/overview?range=1h\|6h\|24h\|7d\|30d` | Activity overview for the first server |
 | GET | `/metrics` | Prometheus metrics (`amneziawg-exporter`-compatible names) |
 
 ## Servers
@@ -101,7 +101,7 @@ Job objects contain `id`, `kind`, `target_type`, `target_key`, `target`,
 
 ## Cloudflare
 
-The legacy `/api/cloudflare` routes operate the global seed settings; per-server
+The global `/api/cloudflare` routes operate the seed settings; per-server
 Cloudflare configuration/actions use `/api/servers/{id}/services/cloudflare`.
 
 | Method | Path | Notes |

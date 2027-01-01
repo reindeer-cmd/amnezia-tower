@@ -1,4 +1,4 @@
-"""Ported legacy activity tests (parsing, scraping, overview, metrics)."""
+"""Backend activity tests (parsing, scraping, overview, metrics)."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ import pytest
 from sqlmodel import select
 
 from backend.infrastructure import activity, orm
-from backend.infrastructure.config import LegacyConfig
+from backend.infrastructure.config import Settings
 
 
 def interface_line(iface: str = "awg0", port: int = 37699) -> str:
@@ -103,8 +103,8 @@ def test_parse_clients_table() -> None:
         {"name": "Phone", "public_key": "FULLPUBLICKEYONE", "allowed_ip": "10.8.1.1"},
         {"name": "Laptop", "public_key": "FULLPUBLICKEYTWO", "allowed_ip": None},
     ]
-    legacy = activity.parse_clients_table(json.dumps({"LEGACYKEY": {"clientName": "Legacy User"}}))
-    assert legacy == [{"name": "Legacy User", "public_key": "LEGACYKEY", "allowed_ip": None}]
+    object_format = activity.parse_clients_table(json.dumps({"OLDKEY": {"clientName": "Old Format User"}}))
+    assert object_format == [{"name": "Old Format User", "public_key": "OLDKEY", "allowed_ip": None}]
     assert activity.parse_clients_table("not json") == []
 
 
@@ -127,15 +127,23 @@ def test_collect_server_clients_command(monkeypatch, tmp_path: Path) -> None:
     table_path.write_text(json.dumps([{"clientId": "KEY1", "userData": {"clientName": "Alice"}}]), encoding="utf-8")
     monkeypatch.setenv("AWG_CLIENTS_COMMAND", "cat " + shlex.quote(str(table_path)))
     monkeypatch.setenv("CLIENTS_FILE", str(tmp_path / "clients.json"))
-    cfg = LegacyConfig()
+    def make_settings() -> Settings:
+        return Settings(
+            _env_file=None,
+            dashboard_db=str(tmp_path / "tower.db"),
+            log_dir=str(tmp_path / "logs"),
+            clients_file=str(tmp_path / "clients.json"),
+        )
+
+    cfg = make_settings()
     assert activity.collect_server_clients(cfg) == [{"name": "Alice", "public_key": "KEY1", "allowed_ip": None}]
 
     monkeypatch.setenv("AWG_CLIENTS_COMMAND", "false")
-    assert activity.collect_server_clients(LegacyConfig()) == []
+    assert activity.collect_server_clients(make_settings()) == []
 
     missing = "cat " + shlex.quote(str(tmp_path / "missing"))
     monkeypatch.setenv("AWG_CLIENTS_COMMAND", missing)
-    assert activity.collect_server_clients(LegacyConfig()) == []
+    assert activity.collect_server_clients(make_settings()) == []
 
 
 def test_scrape_lifecycle(tower_db: str) -> None:

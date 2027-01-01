@@ -235,13 +235,13 @@ def _xray_public_state(state: dict[str, Any]) -> dict[str, Any]:
 def _xray_state_for_write(server: dict[str, Any]) -> dict[str, Any]:
     state = _probe_xray_from_server(server)
     if not state.get("container_exists"):
-        raise ManagementError(state.get("error") or "Xray container not found")
+        raise AppError(state.get("error") or "Xray container not found")
     if not state.get("ok"):
-        raise ManagementError(state.get("error") or "Xray server config is invalid")
+        raise AppError(state.get("error") or "Xray server config is invalid")
     cfg = state.get("_config")
     ib = _xray_inbound(cfg) if isinstance(cfg, dict) else None
     if not isinstance(ib, dict):
-        raise ManagementError("Xray inbound not found")
+        raise AppError("Xray inbound not found")
     return state
 
 def _xray_write_files(server: dict[str, Any], cfg: dict[str, Any], clients_table: list[dict[str, Any]],
@@ -277,7 +277,7 @@ def _xray_client_json(server: dict[str, Any], state: dict[str, Any], cid: str) -
     if network in ("raw",):
         network = "tcp"
     if network != "tcp":
-        raise ManagementError(f"Unsupported Xray transport '{network}' for dashboard config generation")
+        raise AppError(f"Unsupported Xray transport '{network}' for dashboard config generation")
     public_key = str(state.get("server_public_key") or "")
     short_id = str(state.get("short_id") or "")
     stream: dict[str, Any] = {"network": "tcp", "security": security}
@@ -348,7 +348,7 @@ def _xray_vless_url(state: dict[str, Any], name: str, cid: str,
 def _xray_client_config(server: dict[str, Any], state: dict[str, Any], cid: str, name: str,
                         cf: dict[str, Any] | None = None) -> dict[str, Any]:
     if not state.get("ok"):
-        raise ManagementError(state.get("error") or "Xray container not found")
+        raise AppError(state.get("error") or "Xray container not found")
     if isinstance(cf, dict) and cf.get("enabled"):
         return _cloudflare_xray_client_config(server, cf, state, cid, name)
     dns = str(server.get("client_dns") or "1.1.1.1, 8.8.8.8")
@@ -425,10 +425,10 @@ def _xray_put_name(table: list[dict[str, Any]], cid: str, name: str, creation: s
 def _xray_find_client(state: dict[str, Any], cid: str) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     cfg = state.get("_config")
     if not isinstance(cfg, dict):
-        raise ManagementError("Xray server config is invalid")
+        raise AppError("Xray server config is invalid")
     ib = _xray_inbound(cfg)
     if not isinstance(ib, dict):
-        raise ManagementError("Xray inbound not found")
+        raise AppError("Xray inbound not found")
     settings = ib.setdefault("settings", {})
     clients = settings.get("clients")
     if not isinstance(clients, list):
@@ -436,13 +436,13 @@ def _xray_find_client(state: dict[str, Any], cid: str) -> tuple[dict[str, Any], 
         settings["clients"] = clients
     target = next((c for c in clients if isinstance(c, dict) and str(c.get("id")) == cid), None)
     if target is None:
-        raise ManagementError("User not found", 404)
+        raise AppError("User not found", 404)
     return cfg, target, clients
 
 def _create_xray_user(db_path: str, server_id: int, name: str) -> dict[str, Any]:
     name = (name or "").strip()
     if not name or len(name) > 80 or "\n" in name:
-        raise ManagementError("Valid user name required")
+        raise AppError("Valid user name required")
     with _lock_for(server_id):
         server = get_server(db_path, server_id)
         state = _xray_state_for_write(server)
@@ -478,12 +478,12 @@ def _get_xray_user_config(db_path: str, server_id: int, client_id: str) -> dict[
     server = get_server(db_path, server_id)
     state = _probe_xray_from_server(server)
     if not state.get("container_exists"):
-        raise ManagementError(state.get("error") or "Xray container not found")
+        raise AppError(state.get("error") or "Xray container not found")
     if not state.get("ok"):
-        raise ManagementError(state.get("error") or "Xray server config is invalid")
+        raise AppError(state.get("error") or "Xray server config is invalid")
     user = next((u for u in state.get("users", []) if u["clientId"] == client_id), None)
     if user is None:
-        raise ManagementError("User not found", 404)
+        raise AppError("User not found", 404)
     cf = _cloudflare_sync_if_enabled(db_path, server)
     return {
         "user": user,
@@ -493,7 +493,7 @@ def _get_xray_user_config(db_path: str, server_id: int, client_id: str) -> dict[
 def _rename_xray_user(db_path: str, server_id: int, client_id: str, name: str) -> dict[str, Any]:
     name = (name or "").strip()
     if not name or len(name) > 80 or "\n" in name:
-        raise ManagementError("Valid user name required")
+        raise AppError("Valid user name required")
     with _lock_for(server_id):
         server = get_server(db_path, server_id)
         state = _xray_state_for_write(server)

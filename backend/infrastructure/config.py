@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     dashboard_user: str = "admin"
     dashboard_password: str = ""
 
-    # Legacy activity collector / local fallback monitoring
+    # Activity collector / local fallback monitoring
     awg_containers: str = "amnezia-awg2"
     awg_dump_command: str | None = None
     awg_clients_command: str | None = None
@@ -92,32 +92,4 @@ class Settings(BaseSettings):
         return Path(self.log_dir) / "amnezia-tower.log"
 
 
-class LegacyConfig:
-    """Attribute-compatible configuration object for legacy activity helpers."""
-
-    def __init__(self, settings: Settings | None = None) -> None:
-        s = settings or Settings()
-        self._settings = s
-        self.host = s.dashboard_host
-        self.port = s.dashboard_port
-        self.db_path = s.dashboard_db
-        self.containers = s.containers
-        self.dump_command = s.awg_dump_command
-        self.docker_socket = s.docker_socket
-        self.scrape_interval = s.scrape_interval
-        self.tracker_interval = s.tracker_interval
-        self.online_window = s.online_window
-        self.retention_days = s.retention_days
-        self.clients_file = s.clients_file
-        self.clients_command = s.awg_clients_command
-        self.clients_path = s.awg_clients_path
-        self.server_name = s.server_name
-        self.username = s.dashboard_user
-        self.password = s.dashboard_password
-
-    @classmethod
-    def from_settings(cls, settings: Settings) -> "LegacyConfig":
-        return cls(settings)
-
-
-__all__ = ["Settings", "LegacyConfig"]
+__all__ = ["Settings"]

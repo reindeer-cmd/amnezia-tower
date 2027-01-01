@@ -13,7 +13,8 @@ contains the complete dashboard project and its living documentation.
      [`docs/README.md`](docs/README.md).
    - Read every category page in `docs/` relevant to the task and any nested
      `AGENTS.md` (for example [`backend/AGENTS.md`](backend/AGENTS.md),
-     [`static/AGENTS.md`](static/AGENTS.md), [`tests/AGENTS.md`](tests/AGENTS.md)).
+     [`backend/tests/AGENTS.md`](backend/tests/AGENTS.md),
+     [`static/AGENTS.md`](static/AGENTS.md)).
    - Inspect the actual code and tests for the area; do not guess behavior.
 2. **Treat `docs/` as the project's working knowledge base and source of truth.**
    - `docs/` is organized by standard categories:
@@ -60,8 +61,7 @@ contains the complete dashboard project and its living documentation.
 │   ├── container.py          # dependency-injector AppContainer
 │   └── main.py               # uvicorn entrypoint
 ├── static/                   # HTML/CSS/ES modules without build step (see static/AGENTS.md)
-├── tests/                    # pytest API/integration tests (see tests/AGENTS.md)
-├── backend/tests/            # backend-layer tests ported from legacy coverage
+├── backend/tests/            # pytest suite for the whole backend (see backend/tests/AGENTS.md)
 ├── docs/                     # categorized living knowledge base (see docs/AGENTS.md)
 ├── deploy.sh                 # local: docker compose up -d --build
 ├── Dockerfile / docker-compose.yml
@@ -98,7 +98,7 @@ curl http://127.0.0.1:8080/healthz
   `backend/infrastructure/orm.py`. Do not add raw SQL data queries
   (`SELECT`/`INSERT`/`UPDATE`/`DELETE`) in backend modules; only connection
   PRAGMAs/DDL migrations and SQLite's backup API are allowed outside the ORM.
-  Raise `AppError` (alias `ManagementError`) for expected failures. Keep modules
+  Raise `AppError` for expected failures. Keep modules
   small and feature-focused.
 - **Schema version:** SQLite WAL, schema created/migrated idempotently via
   `backend/infrastructure/orm.py`. `TOWER_SCHEMA_VERSION` lives in

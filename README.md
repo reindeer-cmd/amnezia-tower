@@ -119,8 +119,7 @@ backend/
   container.py            # dependency-injector application container
   main.py                 # uvicorn entrypoint
 static/                   # HTML/CSS/ES modules (no build step)
-tests/                    # pytest API/integration-style suite
-backend/tests/            # backend-layer tests ported from legacy coverage
+backend/tests/            # pytest suite (API, jobs/locks, ORM, activity, protocols, DB, enforcement)
 docs/                     # categorized project knowledge base
 Dockerfile / docker-compose.yml / deploy.sh
 clients.json              # empty alias override file

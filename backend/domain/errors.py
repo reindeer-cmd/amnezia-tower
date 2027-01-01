@@ -11,7 +11,4 @@ class AppError(Exception):
         self.status = int(status)
 
 
-# Backward-compatible name used throughout the operation adapters.
-ManagementError = AppError
-
-__all__ = ["AppError", "ManagementError"]
+__all__ = ["AppError"]

@@ -1,4 +1,4 @@
-"""Legacy activity overview and Prometheus metrics routes."""
+"""Activity overview and Prometheus metrics routes."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query

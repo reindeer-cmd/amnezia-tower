@@ -74,10 +74,10 @@ python -m pytest
 The tests are hermetic: they use temporary SQLite databases, FastAPI
 `TestClient` with `start_workers=False`, temporary log directories, and mocks
 for remote operations. They do not require Docker, systemd, SSH servers, or
-network access. Top-level `tests/` covers API/DI/job/lock/logging behavior;
-`backend/tests/` contains backend-layer tests ported from the legacy suite
-(activity parser/scrape, AWG/Xray/Cloudflare helpers, DB portability, tracker,
-and enforcement).
+network access. All backend tests live in `backend/tests/`: `test_api.py`
+covers API/DI/job/lock/logging behavior, while `test_activity.py`,
+`test_management.py`, and `test_tower_features.py` cover activity parsing/
+scraping, AWG/Xray/Cloudflare helpers, DB portability, tracker, and enforcement.
 
 For local non-Docker development you can run the API with:
 

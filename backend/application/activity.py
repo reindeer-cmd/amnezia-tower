@@ -1,4 +1,4 @@
-"""Application activity service and legacy collector loop."""
+"""Application activity service and collector loop."""
 from __future__ import annotations
 
 import logging
@@ -7,13 +7,12 @@ import time
 from typing import Any
 
 from ..infrastructure import activity as activity_ops
-from ..infrastructure.config import LegacyConfig, Settings
+from ..infrastructure.config import Settings
 
 
 class ActivityService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.cfg = LegacyConfig.from_settings(settings)
         self.logger = logging.getLogger("amnezia.activity")
 
     def overview(self, range_key: str = "24h") -> dict[str, Any]:
@@ -36,8 +35,8 @@ class ActivityService:
         started = time.time()
         now = int(now if now is not None else started)
         try:
-            results = activity_ops.collect_all(self.cfg)
-            server_clients = activity_ops.collect_server_clients(self.cfg)
+            results = activity_ops.collect_all(self.settings)
+            server_clients = activity_ops.collect_server_clients(self.settings)
             clients = activity_ops.load_clients(self.settings.clients_file)
             conn = activity_ops.connect(self.settings.dashboard_db)
             try:
@@ -77,7 +76,7 @@ class ActivityService:
 
 
 class ActivityCollector:
-    """Thread loop that periodically scrapes the legacy AWG activity view."""
+    """Thread loop that periodically scrapes the global AWG activity view."""
 
     def __init__(self, service: ActivityService, stop_event: threading.Event) -> None:
         self.service = service

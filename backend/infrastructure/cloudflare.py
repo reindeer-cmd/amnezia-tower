@@ -59,7 +59,7 @@ def _cloudflare_internal(db_path: str, server_id: int | None = None) -> dict[str
         merged.update(cfg)
         merged["server_id"] = int(server_id)
         return merged
-    # Seed new per-server config from the legacy global Cloudflare settings.
+    # Seed new per-server config from the global Cloudflare settings.
     grow = _cloudflare_global(db_path)
     seed = dict(defaults)
     seed["api_token"] = str(grow.get("api_token") or "")
@@ -122,26 +122,26 @@ def update_cloudflare(db_path: str, data: dict[str, Any], server_id: int | None 
                 worker_host = wh
             worker_name = wh.split(".", 1)[0]
     if worker_host and not worker_host.endswith(".workers.dev"):
-        raise ManagementError("Worker hostname must end with .workers.dev")
+        raise AppError("Worker hostname must end with .workers.dev")
     if not account_id or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", account_id) is None:
         if account_id:
-            raise ManagementError("Invalid Cloudflare account ID")
+            raise AppError("Invalid Cloudflare account ID")
     if worker_name and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", worker_name) is None:
-        raise ManagementError("Invalid Cloudflare Worker name")
+        raise AppError("Invalid Cloudflare Worker name")
     if worker_host and not HOST_RE.match(worker_host):
-        raise ManagementError("Invalid Cloudflare Worker hostname")
+        raise AppError("Invalid Cloudflare Worker hostname")
     if worker_edge_ip and not HOST_RE.match(worker_edge_ip):
-        raise ManagementError("Invalid Cloudflare edge IP override")
+        raise AppError("Invalid Cloudflare edge IP override")
     if origin_host and not HOST_RE.match(origin_host):
-        raise ManagementError("Invalid Cloudflare origin hostname")
+        raise AppError("Invalid Cloudflare origin hostname")
     if not (1 <= origin_port <= 65535):
-        raise ManagementError("Invalid Cloudflare origin port")
+        raise AppError("Invalid Cloudflare origin port")
     if not ws_path:
         ws_path = "/ws-" + secrets.token_hex(8)
     if not ws_path.startswith("/"):
         ws_path = "/" + ws_path
     if re.fullmatch(r"/[A-Za-z0-9._~/-]{1,128}", ws_path) is None:
-        raise ManagementError("Invalid WebSocket path")
+        raise AppError("Invalid WebSocket path")
     now = int(time.time())
     if server_id is None:
         with orm.session_scope(db_path) as session:
@@ -201,17 +201,17 @@ def _cf_request(token: str, method: str, path: str, payload: Any = None,
             parsed = {}
         errs = parsed.get("errors") or []
         msg = "; ".join(str(e.get("message") or e) for e in errs if isinstance(e, dict)) or f"Cloudflare API HTTP {exc.code}"
-        raise ManagementError(msg, 502) from exc
+        raise AppError(msg, 502) from exc
     except Exception as exc:  # noqa: BLE001
-        raise ManagementError(f"Cloudflare API request failed: {exc}", 502) from exc
+        raise AppError(f"Cloudflare API request failed: {exc}", 502) from exc
     try:
         parsed = json.loads(body)
     except Exception as exc:  # noqa: BLE001
-        raise ManagementError("Invalid Cloudflare API response", 502) from exc
+        raise AppError("Invalid Cloudflare API response", 502) from exc
     if not parsed.get("success"):
         errs = parsed.get("errors") or []
         msg = "; ".join(str(e.get("message") or e) for e in errs if isinstance(e, dict)) or "Cloudflare API error"
-        raise ManagementError(msg, 502)
+        raise AppError(msg, 502)
     return parsed
 
 def _cf_resolve_account_id(token: str, account_id: str) -> str:
@@ -222,14 +222,14 @@ def _cf_resolve_account_id(token: str, account_id: str) -> str:
     if len(accounts) == 1:
         return str(accounts[0].get("id") or "")
     if len(accounts) > 1:
-        raise ManagementError("Multiple Cloudflare accounts found; set Account ID in Cloudflare settings")
-    raise ManagementError("Cloudflare token cannot list accounts (missing Account:Read). Set Account ID manually and ensure the token has Account → Workers Scripts → Edit for that account.", 400)
+        raise AppError("Multiple Cloudflare accounts found; set Account ID in Cloudflare settings")
+    raise AppError("Cloudflare token cannot list accounts (missing Account:Read). Set Account ID manually and ensure the token has Account → Workers Scripts → Edit for that account.", 400)
 
 def _cf_workers_subdomain(token: str, account_id: str) -> str:
     try:
         res = _cf_request(token, "GET", f"/accounts/{urllib.parse.quote(account_id)}/workers/subdomain")
         return str((res.get("result") or {}).get("subdomain") or "")
-    except ManagementError:
+    except AppError:
         return ""
 
 def _cf_deploy_worker(token: str, account_id: str, worker_name: str, js: str) -> dict[str, Any]:
@@ -323,17 +323,17 @@ $SUDO docker ps --filter name=amnezia-xray-cf --format '{{{{.Status}}}}' | head 
 def _cloudflare_sync_origin_from_server(server: dict[str, Any], cf: dict[str, Any]) -> None:
     state = _lazy_probe_xray(server)
     if not state.get("ok"):
-        raise ManagementError(state.get("error") or "Xray server is not available")
+        raise AppError(state.get("error") or "Xray server is not available")
     clients = [str(u.get("clientId") or "") for u in state.get("users", [])]
     if not clients:
-        raise ManagementError("No Xray users found to sync to Cloudflare origin")
+        raise AppError("No Xray users found to sync to Cloudflare origin")
     _cloudflare_sync_origin(server, cf, clients)
 
 def _cloudflare_sync_if_enabled(db_path: str, server: dict[str, Any]) -> dict[str, Any]:
     cf = _cloudflare_internal(db_path, server.get("id"))
     if cf.get("enabled"):
         if not cf.get("ws_path"):
-            raise ManagementError("Cloudflare WebSocket path is not configured")
+            raise AppError("Cloudflare WebSocket path is not configured")
         _cloudflare_sync_origin_from_server(server, cf)
     return cf
 
@@ -363,24 +363,24 @@ def cloudflare_deploy(db_path: str, server_id: int | None = None) -> dict[str, A
     if server_id is None:
         row = _first_server_row(db_path)
         if row is None:
-            raise ManagementError("Add a server before deploying the Cloudflare Worker", 404)
+            raise AppError("Add a server before deploying the Cloudflare Worker", 404)
         server_id = int(row["id"])
     cf = _cloudflare_internal(db_path, int(server_id))
     token = str(cf.get("api_token") or "").strip()
     if not token:
-        raise ManagementError("Cloudflare API token is required", 400)
+        raise AppError("Cloudflare API token is required", 400)
     if not cf.get("worker_name"):
-        raise ManagementError("Cloudflare Worker name/ID is required", 400)
+        raise AppError("Cloudflare Worker name/ID is required", 400)
     if not cf.get("ws_path"):
-        raise ManagementError("Cloudflare WebSocket path is required", 400)
+        raise AppError("Cloudflare WebSocket path is required", 400)
     from .servers import get_server
     server = get_server(db_path, int(server_id))
     state = _lazy_probe_xray(server)
     if not state.get("ok"):
-        raise ManagementError(state.get("error") or "Xray server is not available on the server")
+        raise AppError(state.get("error") or "Xray server is not available on the server")
     clients = [str(u.get("clientId") or "") for u in state.get("users", [])]
     if not clients:
-        raise ManagementError("No Xray users found on the server")
+        raise AppError("No Xray users found on the server")
     origin_host = str(cf.get("origin_host") or "").strip() or _cloudflare_derive_origin_host(server)
     origin_port = int(cf.get("origin_port") or 8080)
     _cloudflare_sync_origin(server, cf, clients)
@@ -413,7 +413,7 @@ def cloudflare_test(db_path: str, server_id: int | None = None) -> dict[str, Any
     cf = _cloudflare_internal(db_path, server_id)
     worker_host = str(cf.get("worker_host") or "").strip()
     if not worker_host:
-        raise ManagementError("Set the Cloudflare Worker hostname first", 400)
+        raise AppError("Set the Cloudflare Worker hostname first", 400)
     url = f"https://{worker_host}/health"
     req = urllib.request.Request(url, headers={"User-Agent": "AmneziaDashboard/1.0"})
     try:
@@ -424,19 +424,19 @@ def cloudflare_test(db_path: str, server_id: int | None = None) -> dict[str, Any
         status = exc.code
         body = exc.read(200).decode("utf-8", "replace").strip()
     except Exception as exc:  # noqa: BLE001
-        raise ManagementError(f"Worker health check failed: {exc}", 502) from exc
+        raise AppError(f"Worker health check failed: {exc}", 502) from exc
     return {"ok": status == 200 and body == "worker-ok", "status": status, "body": body, "worker_host": worker_host}
 
 
 def _cloudflare_xray_client_json(server: dict[str, Any], cf: dict[str, Any], cid: str) -> dict[str, Any]:
     worker_host = str(cf.get("worker_host") or "").strip()
     if not worker_host:
-        raise ManagementError("Cloudflare Worker hostname is not configured")
+        raise AppError("Cloudflare Worker hostname is not configured")
     edge_ip = str(cf.get("worker_edge_ip") or "").strip()
     address = edge_ip or worker_host
     ws_path = str(cf.get("ws_path") or "").strip()
     if not ws_path:
-        raise ManagementError("Cloudflare WebSocket path is not configured")
+        raise AppError("Cloudflare WebSocket path is not configured")
     return {
         "inbounds": [{
             "listen": "127.0.0.1",
@@ -472,7 +472,7 @@ def _cloudflare_xray_client_config(server: dict[str, Any], cf: dict[str, Any],
     worker_host = str(cf.get("worker_host") or "").strip()
     ws_path = str(cf.get("ws_path") or "").strip()
     if not worker_host or not ws_path:
-        raise ManagementError("Cloudflare Worker settings are incomplete (worker hostname + WebSocket path required)")
+        raise AppError("Cloudflare Worker settings are incomplete (worker hostname + WebSocket path required)")
     connect_host = str(cf.get("worker_edge_ip") or worker_host)
     dns = str(server.get("client_dns") or "1.1.1.1, 8.8.8.8")
     dns_parts = [x.strip() for x in dns.split(",") if x.strip()]

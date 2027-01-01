@@ -2,17 +2,17 @@
 
 ## Before editing
 
-1. Load the project first: read root [`../AGENTS.md`](../AGENTS.md),
-   [`../docs/README.md`](../docs/README.md), and the docs page for the feature
-   being tested (`docs/architecture/`, `docs/operations/`, `docs/reference/`).
-2. Inspect existing tests and the code under test; follow the pytest fixture /
-   helper style.
+1. Load the project first: read root [`../../AGENTS.md`](../../AGENTS.md),
+   [`../../README.md`](../../README.md), [`../../docs/README.md`](../../docs/README.md),
+   and the docs page for the feature being tested.
+2. Inspect existing tests under `backend/tests/` and the code under test; follow
+   the pytest fixture/helper style.
 
 ## Rules
 
 - Use **pytest** (plus FastAPI `TestClient`/httpx). Install `requirements-dev.txt`
   into your own untracked virtual environment; do not commit the venv.
-- Run from your own local Python virtual environment:
+- Run from the repository root in your local virtual environment:
   ```bash
   python -m pytest
   ```
@@ -23,15 +23,14 @@
   credentials/tokens/private keys/IPs.
 - Use documentation placeholder hosts (`203.0.113.10`, `198.51.100.20`) and
   synthetic keys/names (`alice`, `test-user`, etc.).
-- Add tests for new behavior:
-  - API routes, Pydantic validation, Basic auth, job locks/conflicts, DI
-    container, logging env/path in `tests/test_api.py`
-  - backend-layer/ported legacy coverage in `backend/tests/`:
-    `test_legacy_activity.py` (parser/scrape/overview/metrics),
-    `test_legacy_management.py` (AWG/Xray/Cloudflare config helpers),
-    `test_legacy_tower_features.py` (DB portability, tracker, enforcement)
-  - shared pytest fixtures are in `tests/conftest.py` and
-    `backend/tests/conftest.py`
+- Test areas:
+  - `test_api.py` — FastAPI routes, Pydantic validation, Basic auth, job locks/
+    conflicts, DI container, logging env/path
+  - `test_activity.py` — AWG activity parsing/scrape/overview/metrics
+  - `test_management.py` — AWG/Xray/Cloudflare config helpers
+  - `test_tower_features.py` — DB metadata/export/import validation, tracker
+    history, enforcement policy/transforms
+  - shared fixtures/helpers are in `conftest.py`
 - Tests should not depend on Docker, systemd, SSH servers, or the network. If
   behavior involves SSH, test pure parsers/policy builders or monkeypatch the
   operation adapter/use case. Job tests should release blocking events in

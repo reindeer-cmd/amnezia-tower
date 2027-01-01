@@ -14,9 +14,7 @@ endpoints) or `{"job": ...}` alongside entity data where applicable.
   job queuing/completion/failures.
 - `backend/infrastructure/jobs.py` — `JobStore` persists jobs/locks in SQLModel
   ORM tables, runs the progress context (`JobContext`), recovers stale jobs, and
-  preserves the import job row after a DB replacement. A low-level
-  `start_job()` compatibility adapter is still used by some operation-helper
-  flows.
+  preserves the import job row after a DB replacement.
 - `backend/container.py` — provides `JobStore`, a `ThreadPoolExecutor`
   (`JOB_WORKERS`, default 4), and `JobService`.
 
@@ -53,7 +51,7 @@ locks at once:
 | `user` | `<panel_user_id>` | panel user create/update/delete/sync/reconcile |
 | `config` | `<server_id>:<service>:<user_or_client_id>` | raw-user config and panel-user config/link generation |
 | `database` | `tower` | tower DB import (exclusive) and export (checked synchronously) |
-| `cloudflare` | `global` | legacy global Cloudflare Worker health test |
+| `cloudflare` | `global` | global Cloudflare Worker health test |
 
 Examples:
 
@@ -77,7 +75,7 @@ Jobs tray/modal; `activeJobFor()` matches any lock in a job's `locks` array.
 - Server: create (`POST /api/servers`), probe, install AWG, update (`PATCH`),
   delete, provision.
 - Services: install/configure/apply/reinstall, start/stop/restart, logs,
-  Cloudflare origin sync/deploy/test (per-server and legacy global deploy/test).
+  Cloudflare origin sync/deploy/test (per-server and global deploy/test).
 - Raw server users (AWG/Xray): create, config/QR, reset keys/UUID, rename,
   delete.
 - Panel users: create/update/delete/sync and config/link generation.

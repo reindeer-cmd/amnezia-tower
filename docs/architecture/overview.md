@@ -28,11 +28,11 @@ backend/
 │   └── workers.py   # WorkerManager (collector/tracker/quota threads)
 ├── domain/          # pure contracts
 │   ├── models.py    # Pydantic request/action/response models
-│   ├── errors.py    # AppError / ManagementError
+│   ├── errors.py    # AppError
 │   └── constants.py # TOWER_APP_ID, TOWER_SCHEMA_VERSION (=3)
 ├── infrastructure/  # adapters
 │   ├── orm.py       # SQLModel tables, engines/sessions, migrations
-│   ├── config.py    # pydantic-settings Settings + LegacyConfig
+│   ├── config.py    # pydantic-settings Settings
 │   ├── logging.py   # console + rotating file logging
 │   ├── jobs.py      # JobStore persistence/locks + compatibility start_job
 │   ├── core.py      # SSH helpers, validation, config encoding, service config helpers
@@ -64,7 +64,7 @@ override providers on the container.
   stops workers and shuts down the job executor.
 - **HTTP:** FastAPI routers validate Pydantic request models, call application
   use cases, and return typed envelopes or `202 {"job": ...}`. Application
-  `AppError`/`ManagementError` exceptions map to `{"error": ...}` with their
+  `AppError` exceptions map to `{"error": ...}` with their
   status; Pydantic validation errors map to `400 {"error": ...}`.
 - **Auth/logging middleware:** optional HTTP Basic auth (all routes except
   `/healthz`) and request logging with request IDs/security headers.
@@ -72,7 +72,7 @@ override providers on the container.
   (default `/data/logs/amnezia-tower.log` in Docker); configured with
   `LOG_LEVEL`, `LOG_MAX_BYTES`, and `LOG_BACKUP_COUNT`.
 - **Background workers:** `WorkerManager` runs:
-  - **Legacy activity collector** (`ActivityCollector`, default every 20s):
+  - **Activity collector** (`ActivityCollector`, default every 20s):
     polls the first server for AWG dump/`clientsTable` and stores global activity
     history.
   - **Server tracker** (default every 60s): polls every server in parallel over

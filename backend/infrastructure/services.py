@@ -1,8 +1,8 @@
 """Per-server service management: Amnezia DNS, Telegram MTProxy/Web proxy,
 Cloudflare origin and fresh-server provisioning.
 
-Kept separate from the legacy AWG/Xray modules; all operations use the same
-SSH transport helpers from core and per-server JSON configs in SQLite.
+All operations use the shared SSH transport helpers from core and per-server
+JSON configs in SQLite through the SQLModel ORM.
 """
 from __future__ import annotations
 
@@ -122,9 +122,9 @@ def _container_state(info: dict[str, Any], name: str) -> dict[str, Any]:
 
 def _docker_action(server: dict[str, Any], container: str, action: str) -> str:
     if not CONTAINER_RE.match(container):
-        raise ManagementError("Invalid container name")
+        raise AppError("Invalid container name")
     if action not in ("start", "stop", "restart"):
-        raise ManagementError("Invalid container action")
+        raise AppError("Invalid container action")
     script = f'''
 if ! $SUDO docker ps -a --format '{{{{.Names}}}}' | grep -qx {_sh_quote(container)}; then
   echo "Container {container} is not installed" >&2
@@ -220,7 +220,7 @@ def get_server_service_config(db_path: str, server_id: int, service: str) -> dic
     if service == "telegram_web":
         cfg = _telegram_web_config(db_path, server_id)
         return {**cfg, "links": _telegram_web_links(cfg)}
-    raise ManagementError("Unknown service")
+    raise AppError("Unknown service")
 
 
 def _require_server(db_path: str, server_id: int) -> dict[str, Any]:
@@ -236,7 +236,7 @@ def update_server_service(db_path: str, server_id: int, service: str, data: dict
         cfg = _service_get_config(db_path, server_id, "dns", {"container": DNS_CONTAINER})
         container_name = str(data.get("container") or cfg.get("container") or DNS_CONTAINER).strip()
         if not CONTAINER_RE.match(container_name):
-            raise ManagementError("Invalid DNS container name")
+            raise AppError("Invalid DNS container name")
         cfg["container"] = container_name
         _service_save_config(db_path, server_id, "dns", cfg)
         return get_server_service_config(db_path, server_id, "dns")
@@ -261,21 +261,21 @@ def update_server_service(db_path: str, server_id: int, service: str, data: dict
         if "regenerate_secret" in data and data["regenerate_secret"]:
             cfg["secret"] = secrets.token_hex(16)
         if not (1 <= int(cfg["port"]) <= 65535):
-            raise ManagementError("MTProxy port must be 1-65535")
+            raise AppError("MTProxy port must be 1-65535")
         if cfg["transport_mode"] not in ("standard", "faketls"):
-            raise ManagementError("MTProxy transport_mode must be standard or faketls")
+            raise AppError("MTProxy transport_mode must be standard or faketls")
         if cfg["workers_mode"] not in ("auto", "manual"):
-            raise ManagementError("MTProxy workers_mode must be auto or manual")
+            raise AppError("MTProxy workers_mode must be auto or manual")
         if not (0 <= int(cfg["workers"]) <= 19):
-            raise ManagementError("MTProxy workers must be 0-19")
+            raise AppError("MTProxy workers must be 0-19")
         if cfg["tag"] and not re.fullmatch(r"[0-9a-fA-F]{32}", str(cfg["tag"])):
-            raise ManagementError("MTProxy tag must be 32 hex characters or empty")
+            raise AppError("MTProxy tag must be 32 hex characters or empty")
         if not re.fullmatch(r"[0-9a-fA-F]{32}", str(cfg["secret"])):
-            raise ManagementError("MTProxy secret must be 32 hex characters")
+            raise AppError("MTProxy secret must be 32 hex characters")
         if cfg["public_host"] and not HOST_RE.match(str(cfg["public_host"])):
-            raise ManagementError("Invalid MTProxy public host")
+            raise AppError("Invalid MTProxy public host")
         if not HOST_RE.match(str(cfg.get("tls_domain") or MT_DEFAULT_DOMAIN)):
-            raise ManagementError("Invalid MTProxy FakeTLS domain")
+            raise AppError("Invalid MTProxy FakeTLS domain")
         _service_save_config(db_path, server_id, "telegram_mt", cfg)
         return get_server_service_config(db_path, server_id, "telegram_mt")
     if service == "telegram_web":
@@ -292,20 +292,20 @@ def update_server_service(db_path: str, server_id: int, service: str, data: dict
         if data.get("regenerate_secret"):
             cfg["secret"] = secrets.token_hex(16)
         if cfg.get("hostname") and not HOST_RE.match(str(cfg["hostname"])):
-            raise ManagementError("Invalid Telegram Web proxy hostname")
+            raise AppError("Invalid Telegram Web proxy hostname")
         if cfg.get("acme_email") and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", str(cfg["acme_email"])):
-            raise ManagementError("Invalid ACME email")
+            raise AppError("Invalid ACME email")
         if str(cfg.get("carrier_mode") or "https") not in WEB_CARRIER_MODES:
-            raise ManagementError("Invalid carrier mode")
+            raise AppError("Invalid carrier mode")
         if not (1 <= int(cfg.get("http_port") or 80) <= 65535) or not (1 <= int(cfg.get("https_port") or 443) <= 65535):
-            raise ManagementError("Invalid Telegram Web proxy ports")
+            raise AppError("Invalid Telegram Web proxy ports")
         if not (1 <= int(cfg.get("workers") or 1) <= 32):
-            raise ManagementError("Telegram Web proxy workers must be 1-32")
+            raise AppError("Telegram Web proxy workers must be 1-32")
         if not re.fullmatch(r"[0-9a-fA-F]{32}", str(cfg.get("secret") or "")):
-            raise ManagementError("Telegram Web secret must be 32 hex characters")
+            raise AppError("Telegram Web secret must be 32 hex characters")
         _service_save_config(db_path, server_id, "telegram_web", cfg)
         return get_server_service_config(db_path, server_id, "telegram_web")
-    raise ManagementError("Unknown service")
+    raise AppError("Unknown service")
 
 
 def update_cloudflare_for_server(db_path: str, server_id: int, data: dict[str, Any]) -> dict[str, Any]:
@@ -655,7 +655,7 @@ def install_telegram_web(db_path: str, server_id: int, force: bool = False) -> d
         host = str(cfg.get("hostname") or "").strip()
         email = str(cfg.get("acme_email") or "").strip()
         if not host or not email:
-            raise ManagementError("Telegram Web proxy needs a hostname and ACME email (domain pointing to the server; ports 80/443 reachable)")
+            raise AppError("Telegram Web proxy needs a hostname and ACME email (domain pointing to the server; ports 80/443 reachable)")
         _ensure_docker(server)
         secret = str(cfg.get("secret") or "")
         carrier = str(cfg.get("carrier_mode") or "https")
@@ -741,7 +741,7 @@ def service_action(db_path: str, server_id: int, service: str, action: str) -> d
     server = _require_server(db_path, server_id)
     action = (action or "").strip().lower()
     if service not in SERVICE_ORDER:
-        raise ManagementError("Unknown service")
+        raise AppError("Unknown service")
     if action in ("install", "configure", "apply", "reinstall"):
         force = action in ("reinstall",)
         if service == "awg":
@@ -773,7 +773,7 @@ def service_action(db_path: str, server_id: int, service: str, action: str) -> d
         if action in ("start", "stop", "restart"):
             _docker_action(server, CF_ORIGIN_CONTAINER, action)
             return {"ok": True, "service": service, "action": action, "services": get_server_services(db_path, server_id)}
-        raise ManagementError("Unsupported Cloudflare action")
+        raise AppError("Unsupported Cloudflare action")
     container = {
         "awg": str(server.get("container") or "amnezia-awg2"),
         "xray": str(server.get("xray_container") or "amnezia-xray"),
@@ -782,7 +782,7 @@ def service_action(db_path: str, server_id: int, service: str, action: str) -> d
         "telegram_web": WEB_CONTAINER,
     }.get(service)
     if not container:
-        raise ManagementError("Unknown service")
+        raise AppError("Unknown service")
     if action in ("start", "stop", "restart"):
         out = _docker_action(server, container, action)
         return {"ok": True, "service": service, "action": action, "container": container,
@@ -791,7 +791,7 @@ def service_action(db_path: str, server_id: int, service: str, action: str) -> d
         script = f"$SUDO docker logs --tail 80 {_sh_quote(container)} 2>&1 || true"
         logs = _run_remote(server, script, timeout=25)
         return {"ok": True, "service": service, "logs": logs, "services": get_server_services(db_path, server_id)}
-    raise ManagementError("Unsupported action: " + action)
+    raise AppError("Unsupported action: " + action)
 
 
 def provision_server(db_path: str, server_id: int, services: list[str] | None = None,

@@ -18,7 +18,7 @@ Set secrets through environment/compose overrides, never commit them. A local
 | `AWG_CLIENTS_PATH` | derived | Override in-container `clientsTable` path for local Docker mode |
 | `CLIENTS_FILE` | `/app/clients.json` in container | Manual alias overrides JSON |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Local Docker API socket for non-SSH monitoring fallback |
-| `SCRAPE_INTERVAL` | `20` | Seconds between legacy AWG activity scrapes (min 5) |
+| `SCRAPE_INTERVAL` | `20` | Seconds between AWG activity scrapes (min 5) |
 | `TRACKER_INTERVAL` | `60` | Seconds between per-server tracker collections (min 15) |
 | `QUOTA_INTERVAL` | `60` | Seconds between panel-user quota reconciliations (min 5) |
 | `ONLINE_WINDOW` | `300` | Seconds after last handshake/traffic to count a peer online |

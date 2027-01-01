@@ -1,4 +1,4 @@
-"""Legacy global Cloudflare settings and Worker deployment routes."""
+"""Global Cloudflare settings and Worker deployment routes."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends

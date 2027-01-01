@@ -5,6 +5,7 @@ from fastapi import Depends, Request
 
 from ..application.activity import ActivityService
 from ..application.cloudflare import CloudflareUseCases
+from ..application.config_presets import ConfigPresetUseCases
 from ..application.database import DatabaseUseCases
 from ..application.jobs import JobService
 from ..application.panel_users import PanelUserUseCases
@@ -50,6 +51,10 @@ def get_cloudflare_use_cases(container: AppContainer = Depends(get_container)) -
     return container.cloudflare_use_cases()
 
 
+def get_config_preset_use_cases(container: AppContainer = Depends(get_container)) -> ConfigPresetUseCases:
+    return container.config_preset_use_cases()
+
+
 __all__ = [
     "get_container",
     "get_settings",
@@ -60,4 +65,5 @@ __all__ = [
     "get_panel_user_use_cases",
     "get_database_use_cases",
     "get_cloudflare_use_cases",
+    "get_config_preset_use_cases",
 ]

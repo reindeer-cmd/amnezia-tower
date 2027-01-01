@@ -35,7 +35,7 @@ tower metadata.
      `panel_users`, `panel_user_services`, `jobs`, `job_locks`).
   3. `tower_meta.app_id` must equal `amnezia-tower`.
   4. `tower_meta.schema_version` must be greater than or equal to the running
-     panel's `TOWER_SCHEMA_VERSION` (currently `6`). Lower versions are
+     panel's `TOWER_SCHEMA_VERSION` (currently `7`). Lower versions are
      rejected; non-tower SQLite files are rejected before the live database is
      touched.
 - The running import job and its lock are embedded into the candidate snapshot

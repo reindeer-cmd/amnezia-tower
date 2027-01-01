@@ -1,4 +1,4 @@
-import type { Job, JobLog, Protocol } from "../domain/types";
+import type { ConfigPreset, Job, JobLog, Protocol } from "../domain/types";
 
 export class ApiError extends Error {
   status: number;
@@ -142,6 +142,10 @@ export const api = {
     get: (serverId: number, service: string) => request<any>(`/api/servers/${serverId}/services/${service}`),
     update: (serverId: number, service: string, body: Record<string, any>) =>
       request<any>(`/api/servers/${serverId}/services/${service}`, { method: "PATCH", body }),
+    updateDefaultConfig: (serverId: number, service: string, config: Record<string, any>) =>
+      request<any>(`/api/servers/${serverId}/services/${service}/config/default`, { method: "POST", body: { config } }),
+    savePreset: (serverId: number, service: string, name: string, description: string, config: Record<string, any>) =>
+      request<any>(`/api/servers/${serverId}/services/${service}/config/save-preset`, { method: "POST", body: { name, description, config } }),
     action: (serverId: number, service: string, action: string) =>
       request<{ job: Job }>(`/api/servers/${serverId}/services/${service}/${action}`, { method: "POST", body: {} }),
     deploy: (serverId: number) =>
@@ -162,6 +166,16 @@ export const api = {
     remove: (id: number) => request<{ job: Job }>(`/api/users/${id}`, { method: "DELETE" }),
     configJob: (id: number, serverId: number, service: string) =>
       request<{ job: Job }>(`/api/users/${id}/config`, { method: "POST", body: { server_id: serverId, service } }),
+  },
+  configPresets: {
+    list: (service?: string) =>
+      request<{ presets: ConfigPreset[] }>(`/api/config-presets${service ? `?service=${encodeURIComponent(service)}` : ""}`),
+    create: (body: { service: string; name: string; description?: string; config: Record<string, any>; is_default?: boolean }) =>
+      request<{ preset: ConfigPreset }>("/api/config-presets", { method: "POST", body }),
+    update: (id: number, body: { name?: string; description?: string; config?: Record<string, any>; is_default?: boolean }) =>
+      request<{ preset: ConfigPreset }>(`/api/config-presets/${id}`, { method: "PATCH", body }),
+    remove: (id: number) => request<{ ok: boolean }>(`/api/config-presets/${id}`, { method: "DELETE" }),
+    setDefault: (id: number) => request<{ preset: ConfigPreset }>(`/api/config-presets/${id}/default`, { method: "POST", body: {} }),
   },
   jobs: {
     list: (limit = 40) => request<{ jobs: Job[] }>(`/api/jobs?limit=${limit}`),

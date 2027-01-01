@@ -90,6 +90,30 @@ Service config/actions:
   clients/`clientsTable`, and **Reinstall** rebuilds the image and applies the
   config. See [protocols](../reference/protocols.md).
 
+#### Global service config presets
+
+The sidebar **Configs** page manages global presets for every service type
+(`awg`, `xray`, `cloudflare`, `dns`, `telegram_mt`, `telegram_web`). Each preset
+has a name, description, validated config fields and an `is_default` flag; there
+is exactly one default preset per service type. Server secrets/keys (AWG
+private/HeaderProtectionKey, Telegram secret, Cloudflare API token) stay local
+to a server and are never stored in presets.
+
+Each server service stores `config_mode`:
+
+- `default` — resolve from the service type's global default preset
+- `preset` — resolve from the selected saved preset (`preset_id`)
+- `custom` — use the per-server `config_json` snapshot
+
+In **Server → Services** the config-source selector chooses Default, a saved
+preset, or Custom. **Save settings** stores the selection/mode; editing fields
+in Default/preset mode saves as Custom. **Update default config** validates the
+current fields and updates the global default preset for that service type
+(applying Default mode to the server). **Save as new config** stores current
+fields with name + description as a reusable global preset. Deleting a preset
+falls back any servers using it to Default mode. Existing server rows migrate
+as Custom to preserve current behavior; new services use the global default.
+
 ### Fresh-server provisioning
 
 `POST /api/servers/{id}/provision` with:
@@ -101,10 +125,16 @@ Service config/actions:
 }
 ```
 
-Provisioning installs missing Docker if needed, sets IP forwarding, installs
-selected services, syncs Cloudflare origin if selected, installs/pushes the
-offline user policy enforcer, and refreshes service state. TProxy/Web proxy is
-skipped until a hostname and ACME email are configured.
+Provisioning first prepares the server environment before installing any
+service: it waits for cloud-init and apt/dpkg locks (retrying lock waits on
+fresh VPS instances), refreshes package metadata, installs base dependencies
+(`ca-certificates`, `curl`, `gnupg`, `iproute2`, `iptables`, `procps`,
+`python3`), installs and starts Docker, verifies the Docker daemon, and enables
+IP forwarding. It then installs selected services, syncs Cloudflare origin if
+selected, installs/pushes the offline user policy enforcer, and refreshes
+service state. TProxy/Web proxy is skipped until a hostname and ACME email are
+configured. If server preparation fails, selected services are reported with
+the preparation error instead of running partial installers.
 
 ## Per-server tracking and history
 

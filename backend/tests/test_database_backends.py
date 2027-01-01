@@ -181,6 +181,10 @@ def test_postgres_migrations_roundtrip_and_sequences() -> None:
         assert isinstance(history_cols["disk_total"], BigInteger)
         assert isinstance(history_cols["mem_total"], BigInteger)
         assert isinstance(history_cols["net_rx"], BigInteger)
+        insp = inspect(orm.get_engine(db_url))
+        assert "config_presets" in insp.get_table_names()
+        service_cols = {col["name"] for col in insp.get_columns("server_services")}
+        assert {"config_mode", "preset_id"} <= service_cols
 
         now = int(time.time())
         with orm.session_scope(db_url) as session:

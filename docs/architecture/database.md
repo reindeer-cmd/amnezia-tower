@@ -35,6 +35,8 @@ Schema creation and upgrades are owned by **Alembic**:
 - `backend/migrations/versions/b3c4d5e6f7a8_bigint_usage_counters.py` — converts
   resource/traffic byte counters and user data limits to PostgreSQL `BIGINT`
   (64-bit) to prevent overflow on real servers
+- `backend/migrations/versions/c4d5e6f7a8b9_config_presets.py` — adds global
+  `config_presets` and per-server `server_services.config_mode`/`preset_id`
 - `backend/infrastructure/migrations.py` — startup runner used by the app
 
 On startup `orm.initialize_database()` calls `migrations.run_migrations()` to
@@ -64,7 +66,7 @@ starting workers.
 | Key | Value |
 |---|---|
 | `app_id` | `amnezia-tower` |
-| `schema_version` | current integer schema version (`6` at time of writing) |
+| `schema_version` | current integer schema version (`7` at time of writing) |
 
 - `initialize_database()` sets `app_id = amnezia-tower` and ensures
   `schema_version` is at least the running panel's `TOWER_SCHEMA_VERSION`
@@ -74,16 +76,18 @@ starting workers.
 - A database with a different `app_id` is rejected.
 - `alembic_version` tracks applied Alembic revisions independently of the
   compatibility marker `tower_meta.schema_version`.
-- Current schema version 6 widens resource/traffic byte counters and
-  `panel_users.data_limit_bytes` to `BIGINT` for PostgreSQL (following version
-  5's `job_logs`, version 4's `servers.ssh_auth` and version 3's `job_locks`).
+- Current schema version 7 adds global service config presets
+  (`config_presets`) and per-server service config mode/preset reference
+  (`server_services.config_mode`, `preset_id`), following version 6's `BIGINT`
+  usage counters, version 5's `job_logs`, version 4's `servers.ssh_auth` and
+  version 3's `job_locks`.
 
 ## ORM models
 
 SQLModel table classes in `orm.py` mirror the tables below:
-`TowerMeta`, `Server`, `ManagedClient`, `ServerService`, `Job`, `JobLock`,
-`PanelUser`, `PanelUserService`, `CloudflareSetting`, `ServerHistory`, `Peer`,
-`Sample`, `Snapshot`, `Event`.
+`TowerMeta`, `Server`, `ManagedClient`, `ConfigPreset`, `ServerService`, `Job`,
+`JobLock`, `PanelUser`, `PanelUserService`, `CloudflareSetting`,
+`ServerHistory`, `Peer`, `Sample`, `Snapshot`, `Event`.
 
 - Engines are cached per normalized key (absolute SQLite path or database URL)
   and sessions are created with `Session` from SQLModel
@@ -105,9 +109,15 @@ SQLModel table classes in `orm.py` mirror the tables below:
   `tracker_error`), timestamps.
 - `managed_clients` — private keys/PSKs for AWG users created by the tower so
   configs/QRs can be regenerated.
-- `server_services` — per-server service enable/config JSON.
-- `cloudflare_settings` — per-server Cloudflare config (global seed row id 1
-  seeds servers); stores API token internally, never returned by public API.
+- `config_presets` — global per-service-type config presets: `service`, unique
+  `name`, `description`, `config_json`, `is_default` (one default per service,
+  enforced in application logic), timestamps.
+- `server_services` — per-server service enable/config JSON plus `config_mode`
+  (`default`/`preset`/`custom`) and optional `preset_id`. Preset fields resolve
+  from the selected global preset while local secrets/keys stay in
+  `config_json`.
+- `cloudflare_settings` — global Cloudflare config (legacy global seed row id
+  1); stores API token internally, never returned by public API.
 
 ### Users and jobs
 

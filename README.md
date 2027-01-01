@@ -32,6 +32,10 @@ Start with the living documentation and knowledge base:
   transport/security/flow/SNI/XHTTP/mKCP modes matching the Amnezia client.
 - **Services**: AmneziaWG, Xray core, Cloudflare Xray origin/Worker, Amnezia
   DNS, Telegram MTProxy and Telegram Web proxy (TProxy).
+- **Global configs**: reusable service config presets with descriptions, one
+  default preset per service type, and per-server Default / saved preset /
+  Custom selection; services can update the global default or save custom
+  values as a new preset.
 - **Unified panel users**: one identity across servers/protocols with
   enabled/disabled, expiry, data limit, speed policy, and AWG/Xray/Telegram
   service assignments.

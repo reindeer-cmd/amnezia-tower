@@ -34,42 +34,29 @@ def _cloudflare_global(db_path: str) -> dict[str, Any]:
         return orm.row_dict(row)
 
 
+def _cloudflare_ready(cfg: dict[str, Any]) -> bool:
+    return bool(
+        str(cfg.get("api_token") or "").strip()
+        and str(cfg.get("worker_name") or "").strip()
+        and str(cfg.get("worker_host") or "").strip()
+        and str(cfg.get("ws_path") or "").strip()
+    )
+
+
 def _cloudflare_internal(db_path: str, server_id: int | None = None) -> dict[str, Any]:
     if server_id is None:
         return _cloudflare_global(db_path)
     defaults = _cloudflare_defaults()
-    with orm.session_scope(db_path) as session:
-        row = session.exec(
-            select(orm.ServerService).where(
-                orm.ServerService.server_id == int(server_id),
-                orm.ServerService.service == "cloudflare",
-            )
-        ).first()
-        first = session.exec(select(orm.Server.id).order_by(orm.Server.id).limit(1)).first()
-        first_id = int(first) if first is not None else None
-        cfg_raw = row.config_json if row is not None else None
-    if row is not None:
-        try:
-            cfg = json.loads(cfg_raw or "{}")
-        except Exception:
-            cfg = {}
-        if not isinstance(cfg, dict):
-            cfg = {}
-        merged = dict(defaults)
+    cfg = _service_get_config(db_path, int(server_id), "cloudflare", defaults)
+    merged = dict(defaults)
+    if isinstance(cfg, dict):
         merged.update(cfg)
-        merged["server_id"] = int(server_id)
-        return merged
-    # Seed new per-server config from the global Cloudflare settings.
-    grow = _cloudflare_global(db_path)
-    seed = dict(defaults)
-    seed["api_token"] = str(grow.get("api_token") or "")
-    seed["account_id"] = str(grow.get("account_id") or "")
-    if first_id is not None and int(server_id) == first_id:
-        for key in ("enabled", "worker_name", "worker_host", "worker_edge_ip", "ws_path", "origin_host", "origin_port"):
-            seed[key] = grow.get(key, defaults[key])
-    _service_save_config(db_path, int(server_id), "cloudflare", seed, enabled=bool(seed.get("enabled")))
-    seed["server_id"] = int(server_id)
-    return seed
+    # Once the per-server agent has complete Worker credentials/endpoint,
+    # generated Xray configs route through it automatically; there is no
+    # separate "enabled" opt-in. Global settings keep their explicit flag.
+    merged["enabled"] = 1 if _cloudflare_ready(merged) else 0
+    merged["server_id"] = int(server_id)
+    return merged
 
 
 def _cloudflare_public(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -87,7 +74,7 @@ def _cloudflare_public(cfg: dict[str, Any]) -> dict[str, Any]:
         "ws_path": ws_path,
         "origin_host": str(cfg.get("origin_host") or ""),
         "origin_port": int(cfg.get("origin_port") or 8080),
-        "ready": bool(token and cfg.get("worker_name") and worker_host and ws_path),
+        "ready": _cloudflare_ready(cfg),
         "config_ready": bool(bool(cfg.get("enabled")) and worker_host and ws_path),
         "updated_at": int(cfg.get("updated_at") or 0),
     }
@@ -143,6 +130,11 @@ def update_cloudflare(db_path: str, data: dict[str, Any], server_id: int | None 
     if re.fullmatch(r"/[A-Za-z0-9._~/-]{1,128}", ws_path) is None:
         raise AppError("Invalid WebSocket path")
     now = int(time.time())
+    # Per-server Cloudflare agent is auto-routed once it has a complete worker
+    # configuration. This makes generated Xray/Amnezia Xray configs switch to
+    # the Worker endpoint immediately after configuring/deploying the agent.
+    if server_id is not None:
+        enabled = bool(token and worker_name and worker_host and ws_path)
     if server_id is None:
         with orm.session_scope(db_path) as session:
             row = session.get(orm.CloudflareSetting, 1)
@@ -237,7 +229,7 @@ def _cf_deploy_worker(token: str, account_id: str, worker_name: str, js: str) ->
     metadata = json.dumps({"main_module": "worker.js", "compatibility_date": "2025-01-01"})
     chunks: list[bytes] = [
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n{metadata}\r\n".encode(),
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"worker.js\"\r\nContent-Type: application/javascript+module\r\n\r\n".encode(),
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"worker.js\"; filename=\"worker.js\"\r\nContent-Type: application/javascript+module\r\n\r\n".encode(),
         js.encode("utf-8"),
         f"\r\n--{boundary}--\r\n".encode(),
     ]
@@ -340,9 +332,13 @@ def _cloudflare_sync_origin_from_server(server: dict[str, Any], cf: dict[str, An
 
 def _cloudflare_sync_if_enabled(db_path: str, server: dict[str, Any]) -> dict[str, Any]:
     cf = _cloudflare_internal(db_path, server.get("id"))
-    if cf.get("enabled"):
-        if not cf.get("ws_path"):
-            raise AppError("Cloudflare WebSocket path is not configured")
+    if _cloudflare_ready(cf):
+        stored = _service_get_config(
+            db_path, int(server["id"]), "cloudflare", _cloudflare_defaults()
+        )
+        if not stored.get("enabled"):
+            _cloudflare_update_internal(db_path, int(server["id"]), enabled=1)
+            cf = _cloudflare_internal(db_path, server.get("id"))
         _cloudflare_sync_origin_from_server(server, cf)
     return cf
 
@@ -402,8 +398,8 @@ def cloudflare_deploy(db_path: str, server_id: int | None = None) -> dict[str, A
         if sub:
             worker_host = f"{cf.get('worker_name')}.{sub}.workers.dev"
     _cloudflare_update_internal(
-        db_path, int(server_id), account_id=account_id, origin_host=origin_host,
-        worker_host=worker_host or None,
+        db_path, int(server_id), enabled=1, account_id=account_id,
+        origin_host=origin_host, worker_host=worker_host or None,
     )
     return {
         "ok": True,
@@ -418,23 +414,46 @@ def cloudflare_deploy(db_path: str, server_id: int | None = None) -> dict[str, A
     }
 
 
+def _cloudflare_get(url: str, timeout: int = 12) -> tuple[int, str]:
+    req = urllib.request.Request(url, headers={"User-Agent": "AmneziaDashboard/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read(200).decode("utf-8", "replace").strip()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(200).decode("utf-8", "replace").strip()
+
+
 def cloudflare_test(db_path: str, server_id: int | None = None) -> dict[str, Any]:
     cf = _cloudflare_internal(db_path, server_id)
     worker_host = str(cf.get("worker_host") or "").strip()
     if not worker_host:
         raise AppError("Set the Cloudflare Worker hostname first", 400)
-    url = f"https://{worker_host}/health"
-    req = urllib.request.Request(url, headers={"User-Agent": "AmneziaDashboard/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            status = resp.status
-            body = resp.read(200).decode("utf-8", "replace").strip()
-    except urllib.error.HTTPError as exc:
-        status = exc.code
-        body = exc.read(200).decode("utf-8", "replace").strip()
+        status, body = _cloudflare_get(f"https://{worker_host}/health")
     except Exception as exc:  # noqa: BLE001
         raise AppError(f"Worker health check failed: {exc}", 502) from exc
-    return {"ok": status == 200 and body == "worker-ok", "status": status, "body": body, "worker_host": worker_host}
+    ok = status == 200 and body == "worker-ok"
+    path_status: int | None = None
+    path_body = ""
+    path_ok = True
+    ws_path = str(cf.get("ws_path") or "").strip()
+    if ok and ws_path:
+        try:
+            path_status, path_body = _cloudflare_get(f"https://{worker_host}{ws_path}")
+        except Exception as exc:  # noqa: BLE001
+            raise AppError(f"Worker WebSocket path check failed: {exc}", 502) from exc
+        # A deployed Worker with a stale ws_path returns 404 "Not found".
+        # A matching path reaches the origin Xray listener, which answers a
+        # non-upgrade GET with 400/426.
+        path_ok = path_status != 404 and path_body != "Not found"
+        ok = ok and path_ok
+    if ok and server_id is not None:
+        _cloudflare_update_internal(db_path, int(server_id), enabled=1)
+    return {
+        "ok": ok, "status": status, "body": body,
+        "worker_host": worker_host, "ws_path": ws_path,
+        "path_ok": path_ok, "path_status": path_status, "path_body": path_body,
+    }
 
 
 def _cloudflare_xray_client_json(server: dict[str, Any], cf: dict[str, Any], cid: str) -> dict[str, Any]:

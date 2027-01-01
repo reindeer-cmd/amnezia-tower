@@ -14,10 +14,12 @@ import time
 from typing import Any
 
 from . import core as _core
+from . import bootstrap as _bootstrap
 from . import cloudflare as _cloudflare_mod
 from . import awg as _awg_mod
 from . import xray as _xray_mod
 from . import enforcement as _enforcement_mod
+from . import config_presets as _preset_mod
 
 for _mod in (_core,):
     for _k, _v in vars(_mod).items():
@@ -41,31 +43,11 @@ WEB_CARRIER_MODES = ["https", "https-lanes", "websocket", "websocket-lanes"]
 
 
 def _ensure_docker_script() -> str:
-    return r'''
-if ! command -v docker >/dev/null 2>&1; then
-  if command -v apt-get >/dev/null 2>&1; then
-    export DEBIAN_FRONTEND=noninteractive
-    $SUDO apt-get update -y >/dev/null
-    $SUDO apt-get install -y docker.io >/dev/null
-  elif command -v dnf >/dev/null 2>&1; then
-    $SUDO dnf install -y docker >/dev/null
-  elif command -v yum >/dev/null 2>&1; then
-    $SUDO yum install -y docker >/dev/null
-  elif command -v pacman >/dev/null 2>&1; then
-    $SUDO pacman -Sy --noconfirm docker >/dev/null
-  else
-    echo "Unsupported package manager: cannot install docker" >&2; exit 2
-  fi
-  $SUDO systemctl enable --now docker >/dev/null 2>&1 || true
-fi
-$SUDO docker version >/dev/null 2>&1 || $SUDO systemctl start docker
-$SUDO systemctl enable docker >/dev/null 2>&1 || true
-$SUDO sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
-'''
+    return _bootstrap.ensure_docker_script()
 
 
 def _ensure_docker(server: dict[str, Any]) -> None:
-    _run_ssh(server, _header().format(container=_sh_quote("amnezia-docker")) + _ensure_docker_script(), timeout=180)
+    _bootstrap.ensure_docker(server)
 
 
 def _run_remote(server: dict[str, Any], script: str, timeout: int = 120) -> str:
@@ -159,7 +141,7 @@ def _telegram_mt_config(db_path: str, server_id: int, server: dict[str, Any]) ->
     cfg = _service_get_config(db_path, server_id, "telegram_mt", defaults)
     if not re.fullmatch(r"[0-9a-fA-F]{32}", str(cfg.get("secret") or "")):
         cfg["secret"] = secrets.token_hex(16)
-        _service_save_config(db_path, server_id, "telegram_mt", cfg)
+        _preset_mod.save_local_fields(db_path, server_id, "telegram_mt", {"secret": cfg["secret"]})
     return cfg
 
 
@@ -190,7 +172,7 @@ def _telegram_web_config(db_path: str, server_id: int) -> dict[str, Any]:
     cfg = _service_get_config(db_path, server_id, "telegram_web", defaults)
     if not re.fullmatch(r"[0-9a-fA-F]{32}", str(cfg.get("secret") or "")):
         cfg["secret"] = secrets.token_hex(16)
-        _service_save_config(db_path, server_id, "telegram_web", cfg)
+        _preset_mod.save_local_fields(db_path, server_id, "telegram_web", {"secret": cfg["secret"]})
     return cfg
 
 
@@ -208,6 +190,8 @@ def _telegram_web_links(cfg: dict[str, Any]) -> dict[str, Any]:
 
 def get_server_service_config(db_path: str, server_id: int, service: str) -> dict[str, Any]:
     server = _require_server(db_path, server_id)
+    if service == "awg":
+        return _service_get_config(db_path, server_id, "awg", _awg_mod.preset_config_defaults())
     if service == "cloudflare":
         return _cloudflare_mod.get_cloudflare(db_path, server_id)
     if service == "dns":
@@ -230,20 +214,82 @@ def _require_server(db_path: str, server_id: int) -> dict[str, Any]:
     return get_server(db_path, server_id)
 
 
+def _snapshot_custom_config(db_path: str, server_id: int, service: str) -> None:
+    if service == "cloudflare":
+        cfg = {k: v for k, v in _cloudflare_mod._cloudflare_internal(db_path, server_id).items() if k != "server_id"}
+        cfg["enabled"] = 1 if cfg.get("enabled") else 0
+        _service_save_config(db_path, server_id, "cloudflare", cfg, config_mode="custom")
+    elif service == "xray":
+        cfg = _xray_mod.get_xray_config(db_path, server_id)
+        _service_save_config(db_path, server_id, "xray", cfg, config_mode="custom")
+    elif service == "telegram_mt":
+        server = _require_server(db_path, server_id)
+        cfg = _telegram_mt_config(db_path, server_id, server)
+        _service_save_config(db_path, server_id, "telegram_mt", cfg, config_mode="custom")
+    elif service == "telegram_web":
+        cfg = _telegram_web_config(db_path, server_id)
+        _service_save_config(db_path, server_id, "telegram_web", cfg, config_mode="custom")
+    elif service == "dns":
+        cfg = _service_get_config(db_path, server_id, "dns", {"container": DNS_CONTAINER})
+        _service_save_config(db_path, server_id, "dns", cfg, config_mode="custom")
+    elif service == "awg":
+        cfg = _service_get_config(db_path, server_id, "awg", _awg_mod.preset_config_defaults())
+        _service_save_config(db_path, server_id, "awg", cfg, config_mode="custom")
+
+
 def update_server_service(db_path: str, server_id: int, service: str, data: dict[str, Any]) -> dict[str, Any]:
     server = _require_server(db_path, server_id)
+    if service not in _preset_mod.PRESET_SERVICES:
+        raise AppError("Unknown service")
+    data = dict(data or {})
+    mode = data.pop("config_mode", None)
+    preset_id = data.pop("preset_id", None)
+    if mode in ("default", "preset"):
+        _preset_mod.set_server_service_mode(
+            db_path, server_id, service, mode, int(preset_id) if mode == "preset" and preset_id not in (None, "") else None
+        )
+        local_updates: dict[str, Any] = {}
+        if service == "cloudflare":
+            if data.get("clear_token"):
+                local_updates["api_token"] = ""
+            elif data.get("api_token"):
+                local_updates["api_token"] = str(data["api_token"]).strip()
+                local_updates["updated_at"] = int(time.time())
+        elif service in ("telegram_mt", "telegram_web"):
+            if data.get("regenerate_secret"):
+                local_updates["secret"] = secrets.token_hex(16)
+            elif data.get("secret"):
+                local_updates["secret"] = str(data["secret"]).strip()
+        if local_updates:
+            _preset_mod.save_local_fields(db_path, server_id, service, local_updates)
+        return get_server_service_config(db_path, server_id, service)
+    if mode == "custom" and not data:
+        _snapshot_custom_config(db_path, server_id, service)
+        return get_server_service_config(db_path, server_id, service)
+    if mode is None and not data:
+        return get_server_service_config(db_path, server_id, service)
+    if service == "awg":
+        existing = _service_get_config(db_path, server_id, "awg", _awg_mod.preset_config_defaults())
+        merged = {**existing, **{k: v for k, v in data.items() if k not in ("config_mode", "preset_id")}}
+        normalized = _preset_mod.normalize_preset_config("awg", merged)
+        _service_save_config(db_path, server_id, "awg", normalized, config_mode="custom")
+        return get_server_service_config(db_path, server_id, "awg")
     if service == "cloudflare":
-        return _cloudflare_mod.update_cloudflare(db_path, data, server_id)
+        cfg = _cloudflare_mod.update_cloudflare(db_path, data, server_id)
+        _preset_mod.set_server_service_mode(db_path, server_id, service, "custom")
+        return cfg
     if service == "dns":
         cfg = _service_get_config(db_path, server_id, "dns", {"container": DNS_CONTAINER})
         container_name = str(data.get("container") or cfg.get("container") or DNS_CONTAINER).strip()
         if not CONTAINER_RE.match(container_name):
             raise AppError("Invalid DNS container name")
         cfg["container"] = container_name
-        _service_save_config(db_path, server_id, "dns", cfg)
+        _service_save_config(db_path, server_id, "dns", cfg, config_mode="custom")
         return get_server_service_config(db_path, server_id, "dns")
     if service == "xray":
-        return _xray_mod.update_xray_config(db_path, server_id, data)
+        cfg = _xray_mod.update_xray_config(db_path, server_id, data)
+        _preset_mod.set_server_service_mode(db_path, server_id, service, "custom")
+        return cfg
     if service == "telegram_mt":
         cfg = _telegram_mt_config(db_path, server_id, server)
         if "port" in data and data["port"] not in (None, ""):
@@ -280,7 +326,7 @@ def update_server_service(db_path: str, server_id: int, service: str, data: dict
             raise AppError("Invalid MTProxy public host")
         if not HOST_RE.match(str(cfg.get("tls_domain") or MT_DEFAULT_DOMAIN)):
             raise AppError("Invalid MTProxy FakeTLS domain")
-        _service_save_config(db_path, server_id, "telegram_mt", cfg)
+        _service_save_config(db_path, server_id, "telegram_mt", cfg, config_mode="custom")
         return get_server_service_config(db_path, server_id, "telegram_mt")
     if service == "telegram_web":
         cfg = _telegram_web_config(db_path, server_id)
@@ -307,7 +353,7 @@ def update_server_service(db_path: str, server_id: int, service: str, data: dict
             raise AppError("Telegram Web proxy workers must be 1-32")
         if not re.fullmatch(r"[0-9a-fA-F]{32}", str(cfg.get("secret") or "")):
             raise AppError("Telegram Web secret must be 32 hex characters")
-        _service_save_config(db_path, server_id, "telegram_web", cfg)
+        _service_save_config(db_path, server_id, "telegram_web", cfg, config_mode="custom")
         return get_server_service_config(db_path, server_id, "telegram_web")
     raise AppError("Unknown service")
 
@@ -330,20 +376,27 @@ def get_server_services(db_path: str, server_id: int) -> dict[str, Any]:
     containers = info["containers"]
     cf_internal = _cloudflare_mod._cloudflare_internal(db_path, server_id)
     cf_public = _cloudflare_mod._cloudflare_public(cf_internal)
+    awg_cfg = get_server_service_config(db_path, server_id, "awg")
     mt_cfg = _telegram_mt_config(db_path, server_id, server)
     web_cfg = _telegram_web_config(db_path, server_id)
     xray_cfg = _xray_mod.get_xray_config(db_path, server_id)
+    dns_cfg = _service_get_config(db_path, server_id, "dns", {"container": DNS_CONTAINER})
+    dns_cfg = {"container": dns_cfg.get("container") or DNS_CONTAINER, "network": "amnezia-dns-net", "ip": "172.29.172.254"}
 
     def svc_status(name: str) -> dict[str, Any]:
         st = _container_state({"containers": containers}, name)
         st["name"] = name
         return st
 
+    def mode_meta(name: str) -> dict[str, Any]:
+        return _preset_mod.service_meta(db_path, server_id, name)
+
     services: dict[str, Any] = {
         "order": SERVICE_ORDER,
         "awg": {
             "id": "awg", "label": "AmneziaWG", "description": "UDP VPN (AmneziaWG 3.1) — container " + server["container"],
             **svc_status(server["container"]), "managed_by": "awg",
+            "config": awg_cfg, **mode_meta("awg"),
         },
         "xray": {
             "id": "xray",
@@ -354,28 +407,28 @@ def get_server_services(db_path: str, server_id: int) -> dict[str, Any]:
             ),
             **svc_status(server["xray_container"]),
             "managed_by": "xray",
-            "config": xray_cfg,
+            "config": xray_cfg, **mode_meta("xray"),
         },
         "cloudflare": {
             "id": "cloudflare", "label": "Cloudflare agent", "description": "Cloudflare Worker WebSocket front + local origin",
             **svc_status(CF_ORIGIN_CONTAINER), "managed_by": "cloudflare",
             "config": cf_public, "enabled": bool(cf_public.get("enabled")),
-            "worker_host": cf_public.get("worker_host") or "",
+            "worker_host": cf_public.get("worker_host") or "", **mode_meta("cloudflare"),
         },
         "dns": {
             "id": "dns", "label": "Amnezia DNS", "description": "Unbound DNS resolver for VPN containers (172.29.172.254)",
             **svc_status(DNS_CONTAINER), "managed_by": "service",
-            "config": {"container": DNS_CONTAINER, "network": "amnezia-dns-net", "ip": "172.29.172.254"},
+            "config": dns_cfg, **mode_meta("dns"),
         },
         "telegram_mt": {
             "id": "telegram_mt", "label": "Telegram MTProxy", "description": "MTProto proxy (Standard or FakeTLS)",
             **svc_status(MT_CONTAINER), "managed_by": "service",
-            "config": mt_cfg, "links": _telegram_mt_links(server, mt_cfg),
+            "config": mt_cfg, "links": _telegram_mt_links(server, mt_cfg), **mode_meta("telegram_mt"),
         },
         "telegram_web": {
             "id": "telegram_web", "label": "Telegram Web proxy", "description": "TProxy + Caddy (Telegram Web proxy; needs domain/ACME)",
             **svc_status(WEB_CONTAINER), "managed_by": "service",
-            "config": web_cfg, "links": _telegram_web_links(web_cfg),
+            "config": web_cfg, "links": _telegram_web_links(web_cfg), **mode_meta("telegram_web"),
         },
     }
     return {"server_id": server_id, "docker": info["docker"], "docker_version": info["docker_version"],
@@ -869,6 +922,38 @@ def service_logs(db_path: str, server_id: int, service: str) -> dict[str, Any]:
     return {"ok": True, "service": service, "container": container, "logs": logs}
 
 
+def update_default_config_from_service(db_path: str, server_id: int, service: str,
+                                       data: dict[str, Any]) -> dict[str, Any]:
+    _require_server(db_path, server_id)
+    if service not in _preset_mod.PRESET_SERVICES:
+        raise AppError("Unknown service")
+    result = _preset_mod.update_default_from_service(db_path, server_id, service, data or {})
+    return {
+        "ok": True,
+        "service": service,
+        "preset": result["preset"],
+        "meta": result["meta"],
+        "config": get_server_service_config(db_path, server_id, service),
+    }
+
+
+def save_preset_from_service(db_path: str, server_id: int, service: str,
+                             name: str, description: str, data: dict[str, Any]) -> dict[str, Any]:
+    _require_server(db_path, server_id)
+    if service not in _preset_mod.PRESET_SERVICES:
+        raise AppError("Unknown service")
+    result = _preset_mod.save_preset_from_service(
+        db_path, server_id, service, name, description, data or {}
+    )
+    return {
+        "ok": True,
+        "service": service,
+        "preset": result["preset"],
+        "meta": result["meta"],
+        "config": get_server_service_config(db_path, server_id, service),
+    }
+
+
 # ---------------------------------------------------------------------------
 # actions + provisioning
 # ---------------------------------------------------------------------------
@@ -883,9 +968,13 @@ def service_action(db_path: str, server_id: int, service: str, action: str) -> d
         force = action in ("reinstall",)
         if service == "awg":
             detail = _awg_mod.probe_server(db_path, server_id)
-            if detail.get("container_exists") and not force:
-                return {"ok": True, "service": service, "message": "already installed", "services": get_server_services(db_path, server_id)}
-            _awg_mod.install_server(db_path, server_id)
+            cfg = get_server_service_config(db_path, server_id, "awg")
+            if detail.get("container_exists"):
+                if action == "install":
+                    return {"ok": True, "service": service, "message": "already installed", "services": get_server_services(db_path, server_id)}
+                _awg_mod.apply_server_config(db_path, server_id, cfg)
+            else:
+                _awg_mod.install_server(db_path, server_id)
         elif service == "xray":
             _xray_mod._probe_xray_from_server(server)
             if action == "reinstall":
@@ -944,9 +1033,27 @@ def provision_server(db_path: str, server_id: int, services: list[str] | None = 
     results: dict[str, Any] = {}
     total = max(1, len(requested))
     done = 0
+    if progress:
+        try:
+            progress(3, "Preparing server packages and Docker…")
+        except Exception:
+            pass
+    bootstrap_error = None
+    try:
+        _bootstrap.ensure_docker(server)
+        results["bootstrap"] = {"ok": True, "message": "Server packages and Docker ready"}
+    except Exception as exc:  # noqa: BLE001
+        bootstrap_error = str(exc)
+        results["bootstrap"] = {"ok": False, "error": bootstrap_error}
     for svc in SERVICE_ORDER:
         if svc not in requested:
             results[svc] = {"ok": False, "skipped": True, "message": "not selected"}
+            continue
+        if bootstrap_error:
+            results[svc] = {
+                "ok": False,
+                "error": "Server preparation failed: " + bootstrap_error,
+            }
             continue
         if progress:
             try:
@@ -1011,11 +1118,14 @@ def provision_server(db_path: str, server_id: int, services: list[str] | None = 
             progress(94, "Installing offline user-policy enforcer…")
         except Exception:
             pass
-    try:
-        _enforcement_mod.push_server_policy(db_path, server_id)
-        results["enforcement"] = {"ok": True, "message": "offline user policy enforcer installed and synced"}
-    except Exception as exc:  # noqa: BLE001
-        results["enforcement"] = {"ok": False, "error": str(exc)}
+    if bootstrap_error:
+        results["enforcement"] = {"ok": False, "error": "Skipped: server preparation failed"}
+    else:
+        try:
+            _enforcement_mod.push_server_policy(db_path, server_id)
+            results["enforcement"] = {"ok": True, "message": "offline user policy enforcer installed and synced"}
+        except Exception as exc:  # noqa: BLE001
+            results["enforcement"] = {"ok": False, "error": str(exc)}
     if progress:
         try:
             progress(96, "Refreshing service state…")

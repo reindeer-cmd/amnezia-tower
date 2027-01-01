@@ -4,7 +4,13 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from ..domain.errors import AppError
-from ..domain.models import JobSpec, LockTarget, ServiceConfigUpdate
+from ..domain.models import (
+    JobSpec,
+    LockTarget,
+    ServiceConfigUpdate,
+    ServicePresetConfigRequest,
+    ServiceSavePresetRequest,
+)
 from ..infrastructure import services as ops
 from ..infrastructure.jobs import JobContext
 from .jobs import JobService
@@ -34,11 +40,16 @@ class ServiceUseCases:
         return ops.get_server_services(self.db_path, int(server_id))
 
     def get_service(self, server_id: int, service: str) -> dict[str, Any]:
+        if service not in ops.SERVICE_ORDER:
+            raise AppError("Unknown service", 400)
         config = ops.get_server_service_config(self.db_path, int(server_id), service)
+        services = ops.get_server_services(self.db_path, int(server_id))
+        meta = ops._preset_mod.service_meta(self.db_path, int(server_id), service)
         return {
             "service": service,
             "config": config,
-            "services": ops.get_server_services(self.db_path, int(server_id)),
+            **meta,
+            "services": services,
         }
 
     def get_logs(self, server_id: int, service: str) -> dict[str, Any]:
@@ -55,11 +66,37 @@ class ServiceUseCases:
         self.jobs.check_locks(locks)
         data = payload.model_dump(exclude_unset=True)
         result = ops.update_server_service(self.db_path, int(server_id), service, data)
+        meta = ops._preset_mod.service_meta(self.db_path, int(server_id), service)
         return {
             "service": service,
             "config": result,
+            **meta,
             "services": ops.get_server_services(self.db_path, int(server_id)),
         }
+
+    def update_default_config(
+        self, server_id: int, service: str, payload: ServicePresetConfigRequest
+    ) -> dict[str, Any]:
+        if service not in ops.SERVICE_ORDER:
+            raise AppError("Unknown service", 400)
+        self.jobs.check_locks(self._locks(server_id, service))
+        result = ops.update_default_config_from_service(
+            self.db_path, int(server_id), service, payload.config
+        )
+        result["services"] = ops.get_server_services(self.db_path, int(server_id))
+        return result
+
+    def save_preset(
+        self, server_id: int, service: str, payload: ServiceSavePresetRequest
+    ) -> dict[str, Any]:
+        if service not in ops.SERVICE_ORDER:
+            raise AppError("Unknown service", 400)
+        self.jobs.check_locks(self._locks(server_id, service))
+        result = ops.save_preset_from_service(
+            self.db_path, int(server_id), service, payload.name, payload.description, payload.config
+        )
+        result["services"] = ops.get_server_services(self.db_path, int(server_id))
+        return result
 
     def submit_action(self, server_id: int, service: str, action: str) -> dict[str, Any]:
         if service not in ops.SERVICE_ORDER:

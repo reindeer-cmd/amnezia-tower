@@ -126,8 +126,23 @@ export interface ServerDetail {
   [key: string]: any;
 }
 
+export interface ConfigPreset {
+  id: number;
+  service: string;
+  name: string;
+  description: string;
+  config: Record<string, any>;
+  is_default: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface ServiceStatus {
   id: string;
+  config_mode?: "default" | "preset" | "custom";
+  preset_id?: number | null;
+  preset_name?: string;
+  default_preset_name?: string;
   label: string;
   description: string;
   container?: string;

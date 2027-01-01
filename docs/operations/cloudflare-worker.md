@@ -9,7 +9,6 @@ port 8080. No custom domain is required for the basic Worker setup.
 Configured on the server's **Services → Cloudflare agent** or Cloudflare API
 settings endpoints:
 
-- Enable/disable using Cloudflare Worker for generated Xray configs
 - API token (write-only: API returns only `has_token` / `token_hint`)
 - Cloudflare account ID
 - Worker name/ID (or paste a `*.workers.dev` hostname; parsed into name/host)
@@ -19,10 +18,12 @@ settings endpoints:
   (default 8080)
 - `clear_token: true` clears the stored token when updating settings
 
-When enabled and ready, Xray user config generation switches from direct
+Once the per-server agent has a token, Worker name, Worker hostname and
+WebSocket path, Xray user config generation automatically switches from direct
 VLESS + REALITY to VLESS + WebSocket + TLS pointing at the Worker host, with
-an Amnezia `vpn://` third-party Xray config and `vless://` link/QR. When
-disabled, direct REALITY configs are used.
+an Amnezia `vpn://` third-party Xray config and `vless://` link/QR. There is no
+separate enable step; regenerate user configs after configuring/deploying the
+agent. AmneziaWG is UDP and cannot be proxied through Cloudflare Workers.
 
 ## Actions/API
 
@@ -62,7 +63,14 @@ Update the token or deploy the generated Worker code manually in Cloudflare.
   created/deleted or Cloudflare is deployed; if server users drift outside the
   tower, re-sync the origin from the service action/config.
 - A Worker `/health` returning `worker-ok` only verifies the deployed script;
-  test the WebSocket path for real Xray traffic as well.
+  test checks the configured WebSocket path too. If the deployed Worker has an
+  older path it returns 404 `Not found` even though `/health` passes — click
+  **Sync & Deploy Worker** (or trigger the service `deploy` action) after
+  changing Worker settings so the deployed script matches the tower config.
+- End-to-end client verification:
+  `python3 ../scripts/network-tests/test_xray_config.py --job-id <config-job-id>` (run from the dashboard repo)
+  runs the generated config through a Dockerized Xray client and checks HTTP/
+  HTTPS requests via SOCKS, printing client logs and exit IP.
 
 ## Related
 

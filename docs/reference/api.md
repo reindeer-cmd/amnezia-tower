@@ -46,10 +46,24 @@ Basic auth (`DASHBOARD_USER`/`DASHBOARD_PASSWORD`).
 | GET | `/api/servers/{id}/services` | All service statuses/configs |
 | GET | `/api/servers/{id}/services/{service}` | Service config + status |
 | GET | `/api/servers/{id}/services/{service}/logs` | Fast synchronous container logs (`{ok, service, container, logs}`); not a job, not persisted |
-| PATCH/POST | `/api/servers/{id}/services/{service}` | Update service config (`ServiceConfigUpdate`; includes Xray `release`, `port`, `transport`, `security`, `flow`, `sni`, `fingerprint`, `alpn`, `xhttp_*`, `mkcp_*`); synchronous local write checking server/service locks |
+| PATCH/POST | `/api/servers/{id}/services/{service}` | Update service config (`ServiceConfigUpdate`; includes `config_mode` default/preset/custom, `preset_id`, AWG fields, and Xray/Telegram/Cloudflare/DNS fields); synchronous local write checking server/service locks |
+| POST | `/api/servers/{id}/services/{service}/config/default` | Validate/update the service type's global default preset from this server's fields and select Default mode (`{config}`) |
+| POST | `/api/servers/{id}/services/{service}/config/save-preset` | Save current fields as a new global preset (`{name, description, config}`) and select it |
 | POST | `/api/servers/{id}/services/{service}/{action}` | 202 job: `install`, `configure`, `apply`, `reinstall`, `start`, `stop`, `restart`; Cloudflare also `deploy`, `test` (a `logs` POST remains for compatibility but returns immediately without persisting) |
 
 Service IDs: `awg`, `xray`, `cloudflare`, `dns`, `telegram_mt`, `telegram_web`.
+Service payloads include `config_mode`, `preset_id`, `preset_name` and
+`default_preset_name`.
+
+### Config presets
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/config-presets?service=...` | List global config presets (default first) |
+| POST | `/api/config-presets` | Create preset `{service, name, description, config, is_default?}` |
+| PATCH | `/api/config-presets/{id}` | Edit name/description/config/default flag |
+| DELETE | `/api/config-presets/{id}` | Delete non-default preset; referencing servers fall back to Default mode |
+| POST | `/api/config-presets/{id}/default` | Mark preset as the single default for its service type |
 
 ### Raw server users
 

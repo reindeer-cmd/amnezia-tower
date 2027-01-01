@@ -428,28 +428,13 @@ def _serialize_clients_table(clients: list[dict[str, Any]]) -> str:
 
 def _service_get_config(db_path: str, server_id: int, service: str,
                         default: dict[str, Any] | None = None) -> dict[str, Any]:
-    from sqlmodel import select
-    base = dict(default or {})
-    with orm.session_scope(db_path) as session:
-        row = session.exec(
-            select(orm.ServerService).where(
-                orm.ServerService.server_id == int(server_id),
-                orm.ServerService.service == service,
-            )
-        ).first()
-        if row is None:
-            return base
-        try:
-            cfg = json.loads(row.config_json or "{}")
-        except Exception:
-            cfg = {}
-    if isinstance(cfg, dict):
-        base.update(cfg)
-    return base
+    from . import config_presets as presets
+    return presets.resolve_server_service_config(db_path, int(server_id), service, default)
 
 
 def _service_save_config(db_path: str, server_id: int, service: str,
-                         config: dict[str, Any], enabled: bool | None = None) -> None:
+                         config: dict[str, Any], enabled: bool | None = None,
+                         config_mode: str | None = None, preset_id: int | None = None) -> None:
     from sqlmodel import select
     with orm.session_scope(db_path) as session:
         row = session.exec(
@@ -465,6 +450,8 @@ def _service_save_config(db_path: str, server_id: int, service: str,
                 service=service,
                 enabled=1 if (enabled is None or enabled) else 0,
                 config_json=json.dumps(config, separators=(",", ":")),
+                config_mode=config_mode or "custom",
+                preset_id=preset_id if config_mode == "preset" else None,
                 updated_at=now,
             )
             session.add(row)
@@ -472,6 +459,9 @@ def _service_save_config(db_path: str, server_id: int, service: str,
             if enabled is not None:
                 row.enabled = 1 if enabled else 0
             row.config_json = json.dumps(config, separators=(",", ":"))
+            if config_mode is not None:
+                row.config_mode = config_mode
+                row.preset_id = int(preset_id) if config_mode == "preset" and preset_id is not None else None
             row.updated_at = now
             session.add(row)
         session.commit()

@@ -7,6 +7,7 @@ from dependency_injector import containers, providers
 
 from .application.activity import ActivityService
 from .application.cloudflare import CloudflareUseCases
+from .application.config_presets import ConfigPresetUseCases
 from .application.database import DatabaseUseCases
 from .application.jobs import JobService
 from .application.panel_users import PanelUserUseCases
@@ -65,6 +66,10 @@ class AppContainer(containers.DeclarativeContainer):
         lambda s, jobs: CloudflareUseCases(s.dashboard_db, jobs),
         settings,
         job_service,
+    )
+    config_preset_use_cases = providers.Singleton(
+        lambda s: ConfigPresetUseCases(s.dashboard_db),
+        settings,
     )
 
     worker_manager = providers.Singleton(

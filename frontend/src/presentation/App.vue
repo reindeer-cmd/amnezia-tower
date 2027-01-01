@@ -83,6 +83,9 @@ onBeforeUnmount(() => jobs.stopPolling());
         <RouterLink to="/servers" class="side-link" :class="{ 'is-active': isActive('/servers') }" @click="ui.toggleSidebar(false)">
           <span class="side-ico"><AppIcon name="server" :size="16" /></span> All servers
         </RouterLink>
+        <RouterLink to="/configs" class="side-link" :class="{ 'is-active': isActive('/configs') }" @click="ui.toggleSidebar(false)">
+          <span class="side-ico"><AppIcon name="settings" :size="16" /></span> Configs
+        </RouterLink>
         <RouterLink to="/users" class="side-link" :class="{ 'is-active': isActive('/users') }" @click="ui.toggleSidebar(false)">
           <span class="side-ico"><AppIcon name="users" :size="16" /></span> Access &amp; quotas
         </RouterLink>

@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import ActivityView from "./presentation/views/ActivityView.vue";
+import ConfigsView from "./presentation/views/ConfigsView.vue";
 import PanelUsersView from "./presentation/views/PanelUsersView.vue";
 import ServerWorkspaceView from "./presentation/views/ServerWorkspaceView.vue";
 import ServersView from "./presentation/views/ServersView.vue";
@@ -19,6 +20,12 @@ export const router = createRouter({
       name: "servers",
       component: ServersView,
       meta: { title: "Servers", desc: "Manage remote Amnezia nodes over SSH and back up the tower database" },
+    },
+    {
+      path: "/configs",
+      name: "configs",
+      component: ConfigsView,
+      meta: { title: "Configs", desc: "Global service config presets, defaults and descriptions" },
     },
     {
       path: "/users",

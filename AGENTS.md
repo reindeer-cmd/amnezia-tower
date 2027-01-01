@@ -138,7 +138,7 @@ poetry run python -m backend.main
   `alembic upgrade head` automatically at startup. `TOWER_SCHEMA_VERSION` lives
   in `backend/domain/constants.py` and must be incremented when schema changes;
   existing DB versions must never be lowered. `tower_meta` stores
-  `app_id = amnezia-tower` and `schema_version` (currently `6`).
+  `app_id = amnezia-tower` and `schema_version` (currently `7`).
 - **Background work:** SSH/server/service/user/config/database-import and
   Cloudflare deploy/test actions run through `JobService`/`JobStore`
   (`backend/application/jobs.py`, `backend/infrastructure/jobs.py`) and return

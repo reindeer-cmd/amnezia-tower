@@ -4,7 +4,14 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from ...application.services import ServiceUseCases
-from ...domain.models import JobEnvelope, ServiceConfigUpdate, ServiceLogsEnvelope, ServersEnvelope
+from ...domain.models import (
+    JobEnvelope,
+    ServiceConfigUpdate,
+    ServiceLogsEnvelope,
+    ServicePresetConfigRequest,
+    ServiceSavePresetRequest,
+    ServersEnvelope,
+)
 from ..dependencies import get_service_use_cases
 
 router = APIRouter(prefix="/api/servers/{server_id}/services", tags=["services"])
@@ -45,6 +52,26 @@ def post_service_config(
     use_cases: ServiceUseCases = Depends(get_service_use_cases),
 ) -> dict:
     return use_cases.update_config(server_id, service, payload)
+
+
+@router.post("/{service}/config/default", response_model=ServersEnvelope)
+def update_service_default_config(
+    server_id: int,
+    service: str,
+    payload: ServicePresetConfigRequest,
+    use_cases: ServiceUseCases = Depends(get_service_use_cases),
+) -> dict:
+    return use_cases.update_default_config(server_id, service, payload)
+
+
+@router.post("/{service}/config/save-preset", response_model=ServersEnvelope)
+def save_service_config_preset(
+    server_id: int,
+    service: str,
+    payload: ServiceSavePresetRequest,
+    use_cases: ServiceUseCases = Depends(get_service_use_cases),
+) -> dict:
+    return use_cases.save_preset(server_id, service, payload)
 
 
 @router.get("/{service}/logs", response_model=ServiceLogsEnvelope)

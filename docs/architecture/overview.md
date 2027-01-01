@@ -31,7 +31,7 @@ backend/
 ├── domain/          # pure contracts
 │   ├── models.py    # Pydantic request/action/response models
 │   ├── errors.py    # AppError
-│   └── constants.py # TOWER_APP_ID, TOWER_SCHEMA_VERSION (=6)
+│   └── constants.py # TOWER_APP_ID, TOWER_SCHEMA_VERSION (=7)
 ├── migrations/      # Alembic env.py, template, versioned migration files
 ├── infrastructure/  # adapters
 │   ├── orm.py       # SQLModel tables, SQLite/PostgreSQL engines/sessions
@@ -40,6 +40,8 @@ backend/
 │   ├── logging.py   # console + rotating file logging
 │   ├── jobs.py      # JobStore persistence/locks + compatibility start_job
 │   ├── core.py      # SSH helpers, validation, config encoding, service config helpers
+│   ├── bootstrap.py # fresh-server apt lock wait, base deps and Docker install
+│   ├── config_presets.py # global service config presets + server mode resolution
 │   ├── awg.py / xray.py / cloudflare.py / services.py / enforcement.py
 │   ├── servers.py   # server CRUD/detail, raw user dispatch, remote monitor
 │   ├── panel_users.py # panel user DB/job runners/quota helpers
@@ -84,6 +86,10 @@ override providers on the container.
     SSH and stores per-server history.
   - **Panel-user quota worker** (default every 60s): reconciles panel-user
     blocked/allowed state via `PanelUserUseCases`/`JobService`.
+- **Service config presets:** global `config_presets` (one default per service
+  type) are managed from the **Configs** page or updated from a server service's
+  settings. Each server service resolves its effective config from `default`,
+  a saved `preset`, or `custom`, preserving server-local secrets/keys.
 - **Frontend:** FastAPI serves the Vite-built Vue application from `static/`
   (`index.html`, hashed JS/CSS assets) with SPA history fallback for non-API
   paths.

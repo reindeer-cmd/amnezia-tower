@@ -124,25 +124,30 @@ inactive backend is left untouched.
 
 1. Open `http://127.0.0.1:8080`.
 2. Go to **Servers** and click **Add server**.
-3. Enter the SSH host, port, user and choose **SSH authentication**:
+3. Before provisioning, optionally open **Configs** in the sidebar to review
+   the built-in default service configs, add descriptions, create saved presets
+   and choose one default per service type. In **Server → Services** you can
+   use the global default, a saved preset, or Custom, update the global default
+   from the service settings, or save custom values as a new preset.
+4. Enter the SSH host, port, user and choose **SSH authentication**:
    - **Password** — enter the SSH password (stored locally in the tower database
      and never returned by the API).
    - **Local SSH key (no password)** — uses the local system keys from
      `~/.ssh` (mounted read-only into the tower container) and a forwarded SSH
      agent when available. No password is required or stored.
-4. Enter the remote container names (defaults: `amnezia-awg2` for AmneziaWG,
+5. Enter the remote container names (defaults: `amnezia-awg2` for AmneziaWG,
    `amnezia-xray` for Xray) and save. The modal shows live progress, the current
    step and job log while SSH testing, saving and provisioning run in the
    background. On failure the error and log stay visible so you can fix or retry
    without losing what happened. Finished jobs keep their timestamped log
    history under **Jobs → Log**.
-5. Use the server workspace tabs:
+6. Use the server workspace tabs:
    - **Dashboard** — status, KPIs and collected history
    - **Services** — install/configure AmneziaWG, Xray, DNS, Telegram proxies,
      Cloudflare Worker
    - **Users** — raw per-server AWG/Xray users and configs/QR codes
    - **Settings** — SSH/endpoint settings and provisioning
-6. Create unified panel users in **Panel users** and assign them to
+7. Create unified panel users in **Panel users** and assign them to
    servers/services. Quotas/expiry are enforced by the tower and the server-side
    policy timer.
 
@@ -279,6 +284,8 @@ Schema migrations are real Alembic files under `backend/migrations/versions/`:
 - `backend/migrations/env.py` — SQLite/PostgreSQL-aware environment
 - `backend/migrations/versions/363a02a2d3c0_initial_schema.py` — initial schema
   (all tower tables, indexes, unique constraints, `job_locks`)
+- Later migrations add SSH auth mode, job logs, BigInt counters and global
+  service config presets (`c4d5e6f7a8b9_config_presets.py`, schema v7)
 - `backend/infrastructure/migrations.py` — startup runner used by the app
 
 On startup the app automatically applies pending migrations to the active
@@ -520,6 +527,20 @@ DOCKER_CONTEXT=default docker compose ps
   `eval "$(ssh-agent -s)" && ssh-add ~/.ssh/id_ed25519` before `make start`.
 - Verify the server accepts the key from the host:
   `ssh -i ~/.ssh/id_ed25519 root@203.0.113.10`.
+
+### Fresh-server provisioning fails on apt lock or missing Docker
+
+On a newly created VPS, cloud-init or unattended-upgrades can hold
+`/var/lib/dpkg/lock-frontend` while provisioning starts, and Docker may not be
+installed yet. Provisioning now runs a server preparation step before any
+service: it waits for cloud-init/apt locks (with lock-timeout retries), runs
+`apt-get update`, installs base dependencies (`ca-certificates`, `curl`,
+`gnupg`, `iproute2`, `iptables`, `procps`, `python3`), installs/starts Docker,
+verifies the daemon, and enables IP forwarding. If preparation still fails,
+the job reports `bootstrap: failed` with the package-manager error instead of
+partially installing services. Fix the reported package-manager issue on the
+server (or wait for its background apt process) and re-run provisioning from
+**Server → Settings**.
 
 ### AmneziaWG logs show "Missing WireGuard (Amnezia VPN) kernel module"
 

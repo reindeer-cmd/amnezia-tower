@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from backend.domain.errors import AppError
-from backend.infrastructure import cloudflare, core, services
+from backend.infrastructure import bootstrap, cloudflare, core, services
 from backend.tests.conftest import create_server
 
 
@@ -155,6 +155,102 @@ def test_telegram_web_install_action_runs_installer_once(tower_db: str, monkeypa
     result = services.service_action(tower_db, sid, "telegram_web", "install")
     assert result["ok"] is True
     assert installs == [(sid, True)]
+
+
+def test_bootstrap_script_waits_for_locks_and_installs_runtime_dependencies() -> None:
+    script = bootstrap.ensure_docker_script()
+    assert "cloud-init status --wait" in script
+    assert "DPkg::Lock::Timeout=300" in script
+    assert "dpkg --configure -a" in script
+    assert "Could not get lock" in script
+    assert "ca-certificates curl gnupg iproute2 iptables procps python3" in script
+    assert "docker.io" in script
+    assert "Docker daemon is not running after installation" in script
+    assert "/etc/sysctl.d/99-amnezia-dashboard.conf" in script
+    assert "::BOOTSTRAP_READY::" in script
+
+
+def test_provision_server_bootstraps_first_and_fails_fast(tower_db: str, monkeypatch) -> None:
+    sid = create_server(tower_db)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        services._bootstrap,
+        "ensure_docker",
+        lambda server: calls.append("bootstrap") or (_ for _ in ()).throw(
+            AppError("E: Could not get lock /var/lib/dpkg/lock-frontend")
+        ),
+    )
+    monkeypatch.setattr(
+        services._awg_mod,
+        "probe_server",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("awg should not run after bootstrap failure")),
+    )
+    monkeypatch.setattr(
+        services._enforcement_mod,
+        "push_server_policy",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("enforcer should not run after bootstrap failure")),
+    )
+    monkeypatch.setattr(services, "get_server_services", lambda db_path, server_id: {"server_id": server_id})
+    progress: list[tuple[int, str]] = []
+    result = services.provision_server(
+        tower_db,
+        sid,
+        ["awg", "dns"],
+        progress=lambda pct, msg: progress.append((pct, msg)),
+    )
+    assert calls == ["bootstrap"]
+    assert result["ok"] is False
+    assert result["results"]["bootstrap"]["ok"] is False
+    assert "lock" in result["results"]["bootstrap"]["error"].lower()
+    assert result["results"]["awg"]["ok"] is False
+    assert "Server preparation failed" in result["results"]["awg"]["error"]
+    assert result["results"]["dns"]["ok"] is False
+    assert "Server preparation failed" in result["results"]["dns"]["error"]
+    assert result["results"]["xray"]["skipped"] is True
+    assert result["results"]["enforcement"]["ok"] is False
+    assert progress[0][1].startswith("Preparing server packages")
+
+
+def test_provision_server_runs_bootstrap_before_installers(tower_db: str, monkeypatch) -> None:
+    sid = create_server(tower_db)
+    order: list[str] = []
+    monkeypatch.setattr(
+        services._bootstrap,
+        "ensure_docker",
+        lambda server: order.append("bootstrap") or "::BOOTSTRAP_READY::",
+    )
+    monkeypatch.setattr(
+        services._awg_mod,
+        "probe_server",
+        lambda db_path, server_id: {"container_exists": False},
+    )
+    monkeypatch.setattr(
+        services._awg_mod,
+        "install_server",
+        lambda db_path, server_id: order.append("awg-install") or {"ok": True},
+    )
+    monkeypatch.setattr(
+        services,
+        "_probe_containers",
+        lambda server: {"docker": True, "docker_version": "29", "containers": {}},
+    )
+    monkeypatch.setattr(
+        services,
+        "install_dns",
+        lambda db_path, server_id: order.append("dns-install") or {"ok": True},
+    )
+    monkeypatch.setattr(
+        services._enforcement_mod,
+        "push_server_policy",
+        lambda db_path, server_id: order.append("enforcer") or {"ok": True},
+    )
+    monkeypatch.setattr(services, "get_server_services", lambda db_path, server_id: {"server_id": server_id})
+    result = services.provision_server(tower_db, sid, ["awg", "dns"])
+    assert result["ok"] is True
+    assert order == ["bootstrap", "awg-install", "dns-install", "enforcer"]
+    assert result["results"]["bootstrap"] == {"ok": True, "message": "Server packages and Docker ready"}
+    assert result["results"]["awg"]["message"] == "AmneziaWG installed"
+    assert result["results"]["dns"]["message"] == "Amnezia DNS installed"
 
 
 def test_cloudflare_worker_deploy_error_adds_scope_hint(monkeypatch) -> None:

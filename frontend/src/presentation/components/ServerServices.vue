@@ -4,20 +4,28 @@ import { useRouter } from "vue-router";
 import { useWorkspaceStore } from "../../application/stores/workspace";
 import { useJobsStore } from "../../application/stores/jobs";
 import { useUiStore } from "../../application/stores/ui";
+import { useConfigPresetsStore } from "../../application/stores/configPresets";
 import { copyText } from "../../infrastructure/api";
 import { SERVICE_ICONS } from "../../domain/constants";
 import AppIcon from "./AppIcon.vue";
+import BaseModal from "./BaseModal.vue";
+import ServiceConfigFields from "./ServiceConfigFields.vue";
 
 const ws = useWorkspaceStore();
 const router = useRouter();
 const jobs = useJobsStore();
 const ui = useUiStore();
+const presetsStore = useConfigPresetsStore();
 
 const error = ref("");
 const resultText = ref("");
 const busyAction = ref("");
 const saving = ref(false);
 const logsOpen = ref(false);
+const selectedMode = ref<"default" | "preset" | "custom">("default");
+const selectedPresetId = ref<number | null>(null);
+const presetModalOpen = ref(false);
+const presetForm = reactive({ name: "", description: "" });
 let logTimer = 0;
 
 const services = computed(() => ws.services?.services || {});
@@ -29,6 +37,27 @@ const serverLock = computed(() => (serverId.value ? jobs.activeJobFor("server", 
 const serviceLock = computed(() => (serverId.value ? jobs.activeJobFor("service", `${serverId.value}:${selected.value}`) : null));
 const lock = computed(() => serverLock.value || serviceLock.value);
 const logsState = computed(() => ws.logsByService[selected.value] || null);
+const presetsForService = computed(() => presetsStore.forService(selected.value));
+const selectedPreset = computed(() => {
+  if (selectedMode.value === "default") return presetsForService.value.find((p) => p.is_default) || null;
+  if (selectedMode.value === "preset") return presetsForService.value.find((p) => p.id === selectedPresetId.value) || null;
+  return null;
+});
+const modeSelectValue = computed(() =>
+  selectedMode.value === "preset" && selectedPresetId.value ? `preset:${selectedPresetId.value}` : selectedMode.value,
+);
+
+const awgDefaults: Record<string, any> = {
+  port: 0, subnet: "10.8.1.0/24",
+  Jc: "5", Jmin: "10", Jmax: "50", S1: "12", S2: "12", S3: "12", S4: "12",
+  H1: "1", H2: "2", H3: "3", H4: "4",
+  I1: "", I2: "", I3: "", I4: "", I5: "", ContentPaddingAddition: "",
+  RekeyAfterTime: "100-120", RekeyTimeout: "3-7", RejectAfterTime: "150-180",
+  KeepaliveTimeout: "5-15", MaxHandshakeAttempts: "15-20",
+  RandomTrailers: "off", DisableCookies: "off",
+};
+const awg = reactive<Record<string, any>>({ ...awgDefaults });
+const dns = reactive({ container: "amnezia-dns" });
 
 const cf = reactive({
   enabled: false,
@@ -88,9 +117,74 @@ const xr = reactive({
 });
 const xrayFingerprints = ["chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random"];
 
+function assignAwgFields(cfg: Record<string, any>) {
+  const next = { ...awgDefaults, ...(cfg || {}) };
+  for (const key of Object.keys(awgDefaults)) {
+    awg[key] = next[key] ?? awgDefaults[key];
+  }
+  if (awg.port !== undefined) awg.port = Number(awg.port || 0);
+}
+
+function assignFields(service: string, source: Record<string, any>) {
+  const c = source || {};
+  if (service === "cloudflare") {
+    cf.enabled = !!(c.enabled || c.ready);
+    cf.account_id = c.account_id || "";
+    cf.worker_name = c.worker_name || "";
+    cf.worker_host = c.worker_host || "";
+    cf.worker_edge_ip = c.worker_edge_ip || "";
+    cf.ws_path = c.ws_path || "";
+    cf.origin_port = Number(c.origin_port || 8080);
+    cf.origin_host = c.origin_host || "";
+  } else if (service === "telegram_mt") {
+    mt.port = Number(c.port || 8443);
+    mt.transport_mode = c.transport_mode || "standard";
+    mt.tls_domain = c.tls_domain || "googletagmanager.com";
+    mt.public_host = c.public_host || "";
+    mt.tag = c.tag || "";
+    mt.workers_mode = c.workers_mode || "auto";
+    mt.workers = String(c.workers ?? "2");
+  } else if (service === "telegram_web") {
+    web.hostname = c.hostname || "";
+    web.acme_email = c.acme_email || "";
+    web.carrier_mode = c.carrier_mode || "https";
+    web.http_port = Number(c.http_port || 80);
+    web.https_port = Number(c.https_port || 443);
+    web.workers = String(c.workers ?? "1");
+  } else if (service === "xray") {
+    xr.release = c.release || "v26.10.31";
+    xr.port = Number(c.port || 443);
+    xr.transport = c.transport || "raw";
+    xr.security = c.security || "reality";
+    xr.flow = c.flow || "";
+    xr.sni = c.sni || "dl.google.com";
+    xr.fingerprint = c.fingerprint || "firefox";
+    xr.alpn = c.alpn || "h2";
+    xr.xhttp_mode = c.xhttp_mode || "stream-one";
+    xr.xhttp_host = c.xhttp_host || "www.googletagmanager.com";
+    xr.xhttp_path = c.xhttp_path || "/";
+    xr.xhttp_uplink_method = c.xhttp_uplink_method || "POST";
+    xr.xhttp_disable_grpc = c.xhttp_disable_grpc !== false;
+    xr.xhttp_disable_sse = c.xhttp_disable_sse !== false;
+    xr.mkcp_tti = String(c.mkcp_tti ?? "50");
+    xr.mkcp_mtu = String(c.mkcp_mtu ?? "1350");
+    xr.mkcp_uplink_capacity = String(c.mkcp_uplink_capacity ?? "5");
+    xr.mkcp_downlink_capacity = String(c.mkcp_downlink_capacity ?? "20");
+    xr.mkcp_cwnd_multiplier = String(c.mkcp_cwnd_multiplier ?? "1");
+    xr.mkcp_max_sending_window = String(c.mkcp_max_sending_window ?? "");
+  } else if (service === "awg") {
+    assignAwgFields(c);
+  } else if (service === "dns") {
+    dns.container = c.container || "amnezia-dns";
+  }
+}
+
 function resetForms() {
+  const current = services.value[selected.value] || {};
+  selectedMode.value = (current.config_mode as "default" | "preset" | "custom") || "default";
+  selectedPresetId.value = current.preset_id ?? null;
   const c = services.value.cloudflare?.config || {};
-  cf.enabled = !!c.enabled;
+  cf.enabled = !!(c.enabled || c.ready);
   cf.api_token = "";
   cf.account_id = c.account_id || "";
   cf.worker_name = c.worker_name || "";
@@ -139,6 +233,8 @@ function resetForms() {
   xr.mkcp_downlink_capacity = String(x.mkcp_downlink_capacity ?? "20");
   xr.mkcp_cwnd_multiplier = String(x.mkcp_cwnd_multiplier ?? "1");
   xr.mkcp_max_sending_window = String(x.mkcp_max_sending_window ?? "");
+  assignAwgFields(services.value.awg?.config || {});
+  dns.container = services.value.dns?.config?.container || "amnezia-dns";
 }
 
 watch(
@@ -148,6 +244,8 @@ watch(
     JSON.stringify(services.value.cloudflare?.config || {}),
     JSON.stringify(services.value.telegram_mt?.config || {}),
     JSON.stringify(services.value.telegram_web?.config || {}),
+    JSON.stringify(services.value.awg?.config || {}),
+    JSON.stringify(services.value.dns?.config || {}),
   ],
   () => {
     resetForms();
@@ -156,6 +254,7 @@ watch(
   },
   { immediate: true },
 );
+
 watch(
   () => [xr.transport, xr.security],
   () => {
@@ -163,10 +262,19 @@ watch(
     if (xr.transport !== "raw" || xr.security === "none") xr.flow = "";
   },
 );
-watch(selected, () => {
-  stopLogAutoRefresh();
-  logsOpen.value = false;
-});
+watch(
+  selected,
+  async (service) => {
+    stopLogAutoRefresh();
+    logsOpen.value = false;
+    try {
+      await presetsStore.load(service);
+    } catch {
+      /* preset list load errors are shown via store.error */
+    }
+  },
+  { immediate: true },
+);
 
 function healthClass(s: any) {
   const h = s?.health || "missing";
@@ -208,6 +316,27 @@ function bodyFor(service: string): Record<string, any> {
       regenerate_secret: mt.regenerate_secret,
     };
   }
+  if (service === "awg") {
+    return {
+      port: Number(awg.port) || 0,
+      subnet: awg.subnet,
+      Jc: awg.Jc, Jmin: awg.Jmin, Jmax: awg.Jmax,
+      S1: awg.S1, S2: awg.S2, S3: awg.S3, S4: awg.S4,
+      H1: awg.H1, H2: awg.H2, H3: awg.H3, H4: awg.H4,
+      I1: awg.I1, I2: awg.I2, I3: awg.I3, I4: awg.I4, I5: awg.I5,
+      ContentPaddingAddition: awg.ContentPaddingAddition,
+      RekeyAfterTime: awg.RekeyAfterTime,
+      RekeyTimeout: awg.RekeyTimeout,
+      RejectAfterTime: awg.RejectAfterTime,
+      KeepaliveTimeout: awg.KeepaliveTimeout,
+      MaxHandshakeAttempts: awg.MaxHandshakeAttempts,
+      RandomTrailers: awg.RandomTrailers,
+      DisableCookies: awg.DisableCookies,
+    };
+  }
+  if (service === "dns") {
+    return { container: dns.container };
+  }
   if (service === "xray") {
     return {
       release: xr.release,
@@ -244,6 +373,109 @@ function bodyFor(service: string): Record<string, any> {
   };
 }
 
+const LOCAL_KEYS = new Set(["secret", "regenerate_secret", "api_token", "clear_token"]);
+
+function formDiffersFromPreset(service: string): boolean {
+  const preset = selectedPreset.value;
+  if (!preset) return false;
+  const cfg = preset.config || {};
+  const body: Record<string, any> = bodyFor(service);
+  for (const key of Object.keys(cfg)) {
+    if (LOCAL_KEYS.has(key)) continue;
+    if (key in body) {
+      if (key === "enabled" || key === "xhttp_disable_grpc" || key === "xhttp_disable_sse") {
+        if (Boolean(body[key]) !== Boolean(cfg[key])) return true;
+      } else if (String(body[key] ?? "") !== String(cfg[key] ?? "")) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function localFieldsFor(service: string): Record<string, any> {
+  const out: Record<string, any> = {};
+  if (service === "cloudflare" && cf.api_token) out.api_token = cf.api_token;
+  if (service === "telegram_mt") {
+    out.secret = mt.secret;
+    out.regenerate_secret = mt.regenerate_secret;
+  }
+  if (service === "telegram_web") {
+    out.secret = web.secret;
+    out.regenerate_secret = web.regenerate_secret;
+  }
+  return out;
+}
+
+function onModeSelect(event: Event) {
+  const value = (event.target as HTMLSelectElement).value;
+  if (value === "default") {
+    selectedMode.value = "default";
+    selectedPresetId.value = null;
+    const preset = presetsForService.value.find((p) => p.is_default);
+    if (preset) assignFields(selected.value, preset.config);
+  } else if (value === "custom") {
+    selectedMode.value = "custom";
+    selectedPresetId.value = null;
+  } else if (value.startsWith("preset:")) {
+    const id = Number(value.slice(7));
+    const preset = presetsForService.value.find((p) => p.id === id);
+    selectedMode.value = "preset";
+    selectedPresetId.value = id;
+    if (preset) assignFields(selected.value, preset.config);
+  }
+}
+
+async function updateDefaultConfig() {
+  error.value = "";
+  const service = selected.value;
+  if (["cloudflare", "telegram_mt", "telegram_web", "xray"].includes(service)) {
+    const validation = validateService(service);
+    if (validation) {
+      error.value = validation;
+      ui.toast(validation, "warn");
+      return;
+    }
+  }
+  try {
+    await ws.updateServiceDefaultConfig(service, bodyFor(service));
+    await presetsStore.load(service);
+    ui.toast("Default config updated");
+    resultText.value = "Default config updated";
+  } catch (err: any) {
+    error.value = err?.message || String(err);
+    ui.toast("Update default failed: " + error.value, "err");
+  }
+}
+
+function openPresetModal() {
+  presetForm.name = "";
+  presetForm.description = "";
+  presetModalOpen.value = true;
+}
+
+async function saveAsPreset() {
+  if (!presetForm.name.trim()) {
+    ui.toast("Config name is required", "warn");
+    return;
+  }
+  error.value = "";
+  const service = selected.value;
+  try {
+    saving.value = true;
+    await ws.saveServicePreset(service, presetForm.name.trim(), presetForm.description, bodyFor(service));
+    await presetsStore.load(service);
+    presetModalOpen.value = false;
+    ui.toast("Saved as new config");
+    resultText.value = "Saved as new config";
+  } catch (err: any) {
+    error.value = err?.message || String(err);
+    ui.toast("Save config failed: " + error.value, "err");
+  } finally {
+    saving.value = false;
+  }
+}
+
 function validateService(service: string): string {
   if (service === "telegram_web") {
     if (!web.hostname.trim() || !web.acme_email.trim()) {
@@ -265,16 +497,31 @@ function validateService(service: string): string {
 async function saveForm(silent = false): Promise<boolean> {
   error.value = "";
   const service = selected.value;
-  if (!["cloudflare", "telegram_mt", "telegram_web", "xray"].includes(service)) return true;
-  const validation = validateService(service);
-  if (validation) {
-    error.value = validation;
-    if (!silent) ui.toast(validation, "warn");
-    return false;
+  const mode = selectedMode.value;
+  const differs = mode !== "custom" && formDiffersFromPreset(service);
+  const effectiveMode = mode === "custom" || differs ? "custom" : mode;
+  if (effectiveMode === "custom") {
+    const validation = validateService(service);
+    if (validation) {
+      error.value = validation;
+      if (!silent) ui.toast(validation, "warn");
+      return false;
+    }
   }
   saving.value = true;
   try {
-    await ws.updateServiceConfig(service, bodyFor(service));
+    let payload: Record<string, any>;
+    if (effectiveMode === "custom") {
+      payload = { ...bodyFor(service), config_mode: "custom" };
+      if (service === "awg") payload.port = Number(awg.port) || 0;
+    } else {
+      payload = {
+        config_mode: effectiveMode,
+        preset_id: effectiveMode === "preset" ? selectedPresetId.value : null,
+        ...localFieldsFor(service),
+      };
+    }
+    await ws.updateServiceConfig(service, payload);
     if (!silent) {
       ui.toast("Settings saved");
       resultText.value = "Settings saved";
@@ -298,7 +545,7 @@ async function runAction(action: string) {
     return;
   }
   if (["install", "configure", "apply", "reinstall", "deploy-cloudflare", "test-cloudflare"].includes(action)) {
-    if (["telegram_web", "telegram_mt", "cloudflare", "xray"].includes(service)) {
+    if (["telegram_web", "telegram_mt", "cloudflare", "xray", "awg", "dns"].includes(service)) {
       const ok = await saveForm(true);
       if (!ok) return;
     }
@@ -311,7 +558,10 @@ async function runAction(action: string) {
       resultText.value = `Worker deployed · ${result.worker_host || "Cloudflare"}`;
       ui.toast("Cloudflare Worker deployed");
     } else if (action === "test-cloudflare" && result) {
-      resultText.value = result.ok ? `Worker healthy (${result.status})` : `Worker unhealthy: ${result.body || result.status}`;
+      const pathNote = result.path_ok === false ? `WebSocket path missing in deployed Worker (HTTP ${result.path_status}). Click Sync & Deploy Worker.` : "";
+      resultText.value = result.ok
+        ? `Worker healthy (${result.status})`
+        : (pathNote || `Worker unhealthy: ${result.body || result.status}`);
       ui.toast(result.ok ? "Worker test passed" : "Worker test failed", result.ok ? "ok" : "warn");
     } else {
       ui.toast(`Service action "${action}" completed`);
@@ -402,6 +652,33 @@ onBeforeUnmount(() => {
         <span>Status</span><b class="mono">{{ svc.status || "—" }}</b>
       </div>
 
+      <div class="service-preset-bar">
+        <div class="service-preset-row">
+          <label class="service-preset-select">Config source
+            <select :value="modeSelectValue" :disabled="isLockedAction()" @change="onModeSelect">
+              <option value="default">Default preset — {{ presetsForService.find((p) => p.is_default)?.name || svc.default_preset_name || "Default" }}</option>
+              <option v-for="p in presetsForService.filter((x) => !x.is_default)" :key="p.id" :value="`preset:${p.id}`">{{ p.name }}</option>
+              <option value="custom">Custom config</option>
+            </select>
+          </label>
+          <span class="badge" :class="selectedMode === 'custom' ? 'warn' : 'online'">
+            {{ selectedMode === "default" ? "Global default" : selectedMode === "preset" ? "Saved preset" : "Custom" }}
+          </span>
+        </div>
+        <p v-if="selectedPreset?.description" class="hint">{{ selectedPreset.description }}</p>
+        <p v-else-if="selectedMode === 'default'" class="hint">Uses the global default {{ svc.label }} config. Editing fields saves as custom unless you update the default.</p>
+        <p v-else-if="selectedMode === 'preset'" class="hint">Using saved preset. Editing fields saves as custom unless you save a new config.</p>
+        <p v-else class="hint">Per-server custom config. Save it as a config to reuse it on other servers.</p>
+        <div class="service-preset-actions">
+          <button type="button" class="ghost-btn small" :disabled="isLockedAction()" @click="updateDefaultConfig">
+            <AppIcon name="check" :size="14" /> Update default config
+          </button>
+          <button type="button" class="ghost-btn small" :disabled="isLockedAction()" @click="openPresetModal">
+            <AppIcon name="save" :size="14" /> Save as new config
+          </button>
+        </div>
+      </div>
+
       <div v-if="selected === 'awg' || selected === 'xray'" class="service-info">
         <template v-if="selected === 'awg'">
           <span>Port</span><b class="mono">{{ ws.detail?.listen_port || "—" }}</b>
@@ -418,7 +695,10 @@ onBeforeUnmount(() => {
       </div>
 
       <form v-if="selected === 'cloudflare'" class="form-grid svc-form" @submit.prevent="saveForm()">
-        <label class="check-label form-span"><input v-model="cf.enabled" type="checkbox" /> Use Cloudflare Worker for Xray configs</label>
+        <p class="hint form-span">
+          Once the agent has a token, Worker name/host and WebSocket path, generated Xray and Amnezia Xray configs automatically use the Worker endpoint.
+          AmneziaWG is UDP and cannot be proxied through Cloudflare Workers.
+        </p>
         <label>Cloudflare API token
           <input v-model="cf.api_token" type="password" autocomplete="new-password" :placeholder="svc.config?.has_token ? `Saved token …${svc.config?.token_hint || ''} (leave blank to keep)` : 'Cloudflare API token'" />
         </label>
@@ -437,10 +717,24 @@ onBeforeUnmount(() => {
         </p>
       </form>
 
-      <div v-else-if="selected === 'dns'" class="service-info">
-        <span>Network</span><b class="mono">{{ svc.config?.network || "amnezia-dns-net" }}</b>
-        <span>Internal IP</span><b class="mono">{{ svc.config?.ip || "172.29.172.254" }}</b>
-      </div>
+      <form v-else-if="selected === 'awg'" class="form-grid svc-form" @submit.prevent="saveForm()">
+        <ServiceConfigFields service="awg" :config="awg" />
+        <div class="form-actions form-span">
+          <button type="submit" class="primary-btn small" :disabled="isLockedAction()"><AppIcon name="save" :size="14" /> Save AWG settings</button>
+        </div>
+        <p class="hint form-span">Apply config updates the container interface while preserving server keys and clients. Port or subnet changes recreate the AWG container with the same stored keys/clients.</p>
+      </form>
+
+      <form v-else-if="selected === 'dns'" class="form-grid svc-form" @submit.prevent="saveForm()">
+        <ServiceConfigFields service="dns" :config="dns" />
+        <div class="service-info form-span">
+          <span>Network</span><b class="mono">{{ svc.config?.network || "amnezia-dns-net" }}</b>
+          <span>Internal IP</span><b class="mono">{{ svc.config?.ip || "172.29.172.254" }}</b>
+        </div>
+        <div class="form-actions form-span">
+          <button type="submit" class="primary-btn small" :disabled="isLockedAction()"><AppIcon name="save" :size="14" /> Save DNS settings</button>
+        </div>
+      </form>
 
       <form v-else-if="selected === 'xray'" class="form-grid svc-form" @submit.prevent="saveForm()">
         <label>Port<input v-model.number="xr.port" type="number" min="1" max="65535" /></label>
@@ -589,10 +883,10 @@ onBeforeUnmount(() => {
           <button
             class="primary-btn small"
             :disabled="isLockedAction()"
-            @click="runAction(selected === 'xray' && svc.exists ? 'apply' : (svc.exists ? 'reinstall' : 'install'))"
+            @click="runAction(svc.exists ? 'apply' : 'install')"
           >
             <AppIcon :name="busyAction ? 'refresh' : (svc.exists ? 'rotate' : 'download')" :size="14" :class="{ spin: !!busyAction }" />
-            {{ svc.exists ? (selected === "xray" ? "Apply config / restart" : "Repair / restart") : "Install" }}
+            {{ svc.exists ? "Apply config / restart" : "Install" }}
           </button>
           <button v-if="selected === 'xray' && svc.exists" class="ghost-btn small" :disabled="isLockedAction()" @click="runAction('reinstall')">
             <AppIcon :name="busyAction === 'reinstall' ? 'refresh' : 'download'" :size="14" :class="{ spin: busyAction === 'reinstall' }" /> Reinstall
@@ -630,5 +924,19 @@ onBeforeUnmount(() => {
       </section>
     </article>
     <div v-else class="card empty-card">No service selected</div>
+
+    <BaseModal :open="presetModalOpen" :title="`Save ${svc.label || ''} config`" @close="presetModalOpen = false">
+      <form class="form-grid" @submit.prevent="saveAsPreset">
+        <label class="form-span">Config name<input v-model="presetForm.name" required maxlength="80" placeholder="e.g. Mobile default" /></label>
+        <label class="form-span">Description<input v-model="presetForm.description" maxlength="500" placeholder="Optional description" /></label>
+        <p class="hint form-span">This saves the current {{ svc.label }} fields as a global config for reuse on any server. Server secrets stay local.</p>
+        <div class="modal-actions form-span">
+          <button type="button" class="ghost-btn" @click="presetModalOpen = false">Cancel</button>
+          <button type="submit" class="primary-btn" :disabled="saving">
+            <AppIcon :name="saving ? 'refresh' : 'save'" :size="15" :class="{ spin: saving }" /> {{ saving ? "Saving…" : "Save config" }}
+          </button>
+        </div>
+      </form>
+    </BaseModal>
   </div>
 </template>

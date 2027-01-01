@@ -92,12 +92,22 @@ def test_run_ssh_uses_password_or_local_key_auth(monkeypatch) -> None:
     assert "SSHPASS" not in env
 
 
+def test_awg_defaults_keep_handshake_compatible_with_older_clients() -> None:
+    params = awg._default_awg_params()
+    assert params["RandomTrailers"] == "off"
+    assert params["DisableCookies"] == "off"
+    assert params["HeaderProtectionKey"]
+
+
 def test_awg_start_uses_go_userspace_and_private_permissions() -> None:
     template = awg.INSTALL_START_TEMPLATE
-    assert "WG_PROCESS_FOREGROUND=1" in template
+    assert "export WG_PROCESS_FOREGROUND=1" not in template
+    assert "unset WG_PROCESS_FOREGROUND" in template
     assert "WG_QUICK_USERSPACE_IMPLEMENTATION=amneziawg-go" in template
     assert "chmod 700 /opt/amnezia/awg" in template
     assert "chmod 600 /opt/amnezia/awg/awg0.conf" in template
+    assert 'awg-quick up /opt/amnezia/awg/awg0.conf' in template
+    assert "ip link add" not in template
 
 
 def test_parse_render_roundtrip() -> None:
@@ -159,7 +169,10 @@ def test_vpn_url_format_and_client_config() -> None:
     client = {"client_id": "CLIENTPUB", "private_key": "client-priv", "psk": "psk", "allowed_ip": "10.8.1.5"}
     cfg = awg._amnezia_client_config(server, detail, client)
     assert "Endpoint = 203.0.113.1:37699" in cfg["native_config"]
-    assert "AllowedIPs = 0.0.0.0/0, ::/0" in cfg["native_config"]
+    assert "AllowedIPs = 0.0.0.0/0\n" in cfg["native_config"]
+    assert "PersistentKeepalive = 25\n" in cfg["native_config"]
+    assert "PersistentKeepalive = 25-35" not in cfg["native_config"]
+    assert "MTU = 1280\n" in cfg["native_config"]
     assert cfg["vpn_url"].startswith("vpn://")
     raw, compressed, payload = _decode_vpn_url(cfg["vpn_url"])
     assert len(raw[4:]) > 0
@@ -167,6 +180,8 @@ def test_vpn_url_format_and_client_config() -> None:
     assert last["client_priv_key"] == "client-priv"
     assert last["hostName"] == "203.0.113.1"
     assert last["port"] == 37699
+    assert last["persistent_keep_alive"] == "25"
+    assert last["mtu"] == "1280"
 
     chunks = [compressed[i:i + core.QR_CHUNK_SIZE] for i in range(0, len(compressed), core.QR_CHUNK_SIZE)]
     rebuilt = bytearray()
@@ -362,6 +377,97 @@ def test_cloudflare_settings_and_worker_js(tower_db: str) -> None:
     assert '"203-0-113-10.sslip.io"' in js
     assert '"8080"' in js
     assert 'headers.delete("host")' in js
+
+
+def test_cloudflare_per_server_agent_auto_routes_xray(tower_db: str) -> None:
+    full = {
+        "api_token": "cf-secret-token",
+        "account_id": "acc123",
+        "worker_name": "my-vpn-worker",
+        "worker_host": "my-vpn-worker.example-account.workers.dev",
+        "ws_path": "/ws-auto",
+    }
+    # A complete per-server agent is used automatically even if the stored
+    # enabled flag was false (e.g. saved before auto-routing existed).
+    cloudflare._service_save_config(
+        tower_db, 1, "cloudflare",
+        {**full, "enabled": 0, "origin_port": 8080}, enabled=False,
+    )
+    internal = cloudflare._cloudflare_internal(tower_db, 1)
+    assert internal["enabled"] == 1
+    public = cloudflare.get_cloudflare(tower_db, 1)
+    assert public["ready"] is True
+    assert public["config_ready"] is True
+
+    saved = cloudflare.update_cloudflare(tower_db, full, server_id=1)
+    assert saved["enabled"] is True
+    assert saved["config_ready"] is True
+
+    server = {
+        "name": "Test", "ssh_host": "203.0.113.1",
+        "xray_container": "amnezia-xray", "client_dns": "1.1.1.1, 8.8.8.8",
+    }
+    cfg = xray._xray_client_config(
+        server, {"ok": True},
+        "11111111-2222-3333-4444-555555555555", "alice", internal,
+    )
+    assert cfg["via"] == "cloudflare"
+    assert cfg["endpoint_host"] == full["worker_host"]
+    assert full["worker_host"] in cfg["vless_url"]
+    _raw, _compressed, payload = _decode_vpn_url(cfg["vpn_url"])
+    last = json.loads(payload["containers"][0]["xray"]["last_config"])
+    assert last["outbounds"][0]["settings"]["vnext"][0]["address"] == full["worker_host"]
+
+
+def test_cloudflare_worker_upload_includes_module_filename(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_request(token, method, path, payload=None, raw_data=None,
+                     content_type=None, timeout=35):
+        captured.update(method=method, path=path, raw_data=raw_data,
+                        content_type=content_type)
+        return {"success": True}
+
+    monkeypatch.setattr(cloudflare, "_cf_request", fake_request)
+    cloudflare._cf_deploy_worker("token", "account123", "worker-name", "export default {}")
+    body = captured["raw_data"]
+    assert isinstance(body, bytes)
+    assert b'name="worker.js"; filename="worker.js"' in body
+
+
+def test_cloudflare_test_detects_stale_worker_path(tower_db: str, monkeypatch) -> None:
+    cloudflare.update_cloudflare(tower_db, {
+        "enabled": True,
+        "api_token": "cf-secret-token",
+        "account_id": "acc123",
+        "worker_name": "my-vpn-worker",
+        "worker_host": "my-vpn-worker.example-account.workers.dev",
+        "ws_path": "/ws-current",
+    })
+    calls: list[str] = []
+
+    def stale_get(url: str, timeout: int = 12) -> tuple[int, str]:
+        calls.append(url)
+        return (200, "worker-ok") if url.endswith("/health") else (404, "Not found")
+
+    monkeypatch.setattr(cloudflare, "_cloudflare_get", stale_get)
+    res = cloudflare.cloudflare_test(tower_db)
+    assert res["ok"] is False
+    assert res["path_ok"] is False
+    assert res["path_status"] == 404
+    assert calls == [
+        "https://my-vpn-worker.example-account.workers.dev/health",
+        "https://my-vpn-worker.example-account.workers.dev/ws-current",
+    ]
+
+    def good_get(url: str, timeout: int = 12) -> tuple[int, str]:
+        return (200, "worker-ok") if url.endswith("/health") else (400, "Bad Request")
+
+    monkeypatch.setattr(cloudflare, "_cloudflare_get", good_get)
+    res = cloudflare.cloudflare_test(tower_db)
+    assert res["ok"] is True
+    assert res["path_ok"] is True
+    assert res["path_status"] == 400
 
 
 def test_cloudflare_xray_ws_config() -> None:

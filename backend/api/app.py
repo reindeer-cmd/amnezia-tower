@@ -19,6 +19,7 @@ from .middleware import BasicAuthMiddleware, RequestLoggingMiddleware
 from .routers import (
     activity as activity_router,
     cloudflare as cloudflare_router,
+    config_presets as config_presets_router,
     database as database_router,
     health as health_router,
     jobs as jobs_router,
@@ -84,6 +85,7 @@ def create_app(settings: Settings | None = None, *, start_workers: bool = True) 
     app.include_router(users_router.router)
     app.include_router(database_router.router)
     app.include_router(cloudflare_router.router)
+    app.include_router(config_presets_router.router)
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR), check_dir=False), name="static")
 

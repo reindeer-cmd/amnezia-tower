@@ -18,6 +18,7 @@ const servicesData = computed<any>(() => ws.services || { services: {}, order: [
 const services = computed<any>(() => servicesData.value.services || {});
 const xray = computed<any>(() => detail.value.xray || {});
 const cf = computed(() => services.value.cloudflare?.config || {});
+const cfOn = computed(() => !!(cf.value.ready && cf.value.config_ready));
 const awgUsers = computed(() => (detail.value.users || []).length);
 const xrayUsers = computed(() => (xray.value.users || []).length);
 const runningServices = computed(() =>
@@ -58,7 +59,7 @@ function setHistoryRange(range: string) {
       <article class="card kpi">
         <div class="kpi-top"><span class="kpi-label">Xray users</span><AppIcon name="activity" :size="17" /></div>
         <div class="kpi-value">{{ xrayUsers }}</div>
-        <div class="kpi-sub">{{ xray.ok ? (cf.enabled && cf.config_ready ? "Cloudflare Worker" : `VLESS + ${String(xray.security || "reality").toUpperCase()}`) : "not installed" }}</div>
+        <div class="kpi-sub">{{ xray.ok ? (cfOn ? "Cloudflare Worker" : `VLESS + ${String(xray.security || "reality").toUpperCase()}`) : "not installed" }}</div>
       </article>
       <article class="card kpi">
         <div class="kpi-top"><span class="kpi-label">Services running</span><AppIcon name="layers" :size="17" /></div>
@@ -108,8 +109,8 @@ function setHistoryRange(range: string) {
           <div><span><AppIcon name="shield" :size="14" /> AmneziaWG</span><b>{{ awgUsers }} users</b></div>
           <div><span><AppIcon name="activity" :size="14" /> Xray</span><b>{{ xrayUsers }} users</b></div>
           <div>
-            <span><AppIcon :name="cf.enabled && cf.config_ready ? 'cloud' : 'globe'" :size="14" /> Xray endpoint</span>
-            <b class="mono">{{ cf.enabled && cf.config_ready ? (cf.worker_host || "Cloudflare Worker") : `${xray.endpoint_host || server.ssh_host || "—"}:${xray.port || 443}` }}</b>
+            <span><AppIcon :name="cfOn ? 'cloud' : 'globe'" :size="14" /> Xray endpoint</span>
+            <b class="mono">{{ cfOn ? (cf.worker_host || "Cloudflare Worker") : `${xray.endpoint_host || server.ssh_host || "—"}:${xray.port || 443}` }}</b>
           </div>
         </div>
       </article>

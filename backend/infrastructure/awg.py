@@ -2,6 +2,7 @@ from __future__ import annotations
 import base64, datetime, json, os, re, secrets, struct, subprocess, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 from typing import Any
 from . import core as _core
+from . import bootstrap as _bootstrap
 for _k, _v in vars(_core).items():
     if not _k.startswith("__"):
         globals()[_k] = _v
@@ -17,11 +18,14 @@ CMD [""]
 """
 
 INSTALL_START_TEMPLATE = """#!/bin/bash
+set -e
 # The AWG container is expected to use the bundled userspace Go daemon when the
-# host has no AmneziaWG kernel module. Setting WG_PROCESS_FOREGROUND=1 stops the
-# upstream Go daemon from printing a misleading "not required" banner.
-export WG_PROCESS_FOREGROUND=1
+# host has no AmneziaWG kernel module. Do NOT set WG_PROCESS_FOREGROUND=1 here:
+# awg-quick starts amneziawg-go as a child and waits for it to daemonize; with
+# foreground mode set, awg-quick blocks forever before configuring the address,
+# routes, interface UP state and firewall rules.
 export WG_QUICK_USERSPACE_IMPLEMENTATION=amneziawg-go
+unset WG_PROCESS_FOREGROUND
 mkdir -p /opt/amnezia/awg
 chmod 700 /opt/amnezia/awg 2>/dev/null || true
 chmod 600 /opt/amnezia/awg/awg0.conf /opt/amnezia/awg/wireguard_psk.key /opt/amnezia/awg/wireguard_server_public_key.key 2>/dev/null || true
@@ -211,10 +215,36 @@ def _default_awg_params() -> dict[str, str]:
         "HeaderProtectionKey": base64.b64encode(secrets.token_bytes(32)).decode("ascii"),
         "RekeyAfterTime": "100-120", "RekeyTimeout": "3-7",
         "RejectAfterTime": "150-180", "KeepaliveTimeout": "5-15",
-        "MaxHandshakeAttempts": "15-20", "RandomTrailers": "on", "DisableCookies": "on",
+        "MaxHandshakeAttempts": "15-20",
+        # Keep random trailers off for compatibility with older AmneziaWG 3.0
+        # clients. Those clients accept exact-size handshake packets but drop
+        # handshake responses extended with random trailers (AWG 3.1), which
+        # leaves the app "connected" while no traffic can pass.
+        "RandomTrailers": "off", "DisableCookies": "off",
     }
 
-def install_server(db_path: str, server_id: int, port: int | None = None, subnet: str = "10.8.1.0/24") -> dict[str, Any]:
+
+def preset_config_defaults() -> dict[str, Any]:
+    """Preset-safe AWG defaults (no per-server secret keys)."""
+    params = _default_awg_params()
+    params.pop("HeaderProtectionKey", None)
+    return {
+        "port": 0,
+        "subnet": "10.8.1.0/24",
+        **params,
+        "I1": "", "I2": "", "I3": "", "I4": "", "I5": "",
+        "ContentPaddingAddition": "",
+    }
+
+
+def _resolve_awg_config(db_path: str, server_id: int, config: dict[str, Any] | None = None) -> dict[str, Any]:
+    if isinstance(config, dict):
+        return config
+    return _service_get_config(db_path, int(server_id), "awg", preset_config_defaults())
+
+
+def install_server(db_path: str, server_id: int, port: int | None = None,
+                   subnet: str | None = None, config: dict[str, Any] | None = None) -> dict[str, Any]:
     server = get_server(db_path, server_id)
     container = server["container"]
     with _lock_for(server_id):
@@ -222,31 +252,14 @@ def install_server(db_path: str, server_id: int, port: int | None = None, subnet
         detail = probe_server(db_path, server_id)
         if detail.get("container_exists"):
             return detail
-        port = int(port or server.get("detected_port") or 0) or (25000 + secrets.randbelow(30000))
+        cfg = _resolve_awg_config(db_path, server_id, config)
+        configured_port = int(cfg.get("port") or 0)
+        port = int(port or configured_port or server.get("detected_port") or 0) or (25000 + secrets.randbelow(30000))
+        subnet = str(subnet or cfg.get("subnet") or "10.8.1.0/24")
         subnet_addr, prefix = _subnet_info(subnet)
+        _bootstrap.ensure_docker(server)
         script = _header().format(container=_sh_quote(container)) + f'''
 set -e
-# Install docker if missing
-if ! command -v docker >/dev/null 2>&1; then
-  if command -v apt-get >/dev/null 2>&1; then
-    export DEBIAN_FRONTEND=noninteractive
-    $SUDO apt-get update -y >/dev/null
-    $SUDO apt-get install -y docker.io >/dev/null
-  elif command -v dnf >/dev/null 2>&1; then
-    $SUDO dnf install -y docker >/dev/null
-  elif command -v yum >/dev/null 2>&1; then
-    $SUDO yum install -y docker >/dev/null
-  elif command -v pacman >/dev/null 2>&1; then
-    $SUDO pacman -Sy --noconfirm docker >/dev/null
-  else
-    echo "Unsupported package manager: cannot install docker" >&2; exit 2
-  fi
-  $SUDO systemctl enable --now docker >/dev/null 2>&1 || true
-fi
-$SUDO docker version >/dev/null 2>&1 || $SUDO systemctl start docker
-$SUDO sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
-$SUDO sh -c 'echo net.ipv4.ip_forward=1 > /etc/sysctl.d/99-amnezia-dashboard.conf' 2>/dev/null || true
-
 BUILD_DIR=$(mktemp -d)
 cat > "$BUILD_DIR/start.sh" <<'STARTEOF'
 {INSTALL_START_TEMPLATE.format(subnet=subnet_addr, prefix=prefix)}
@@ -285,10 +298,17 @@ printf 'PRIV=%s\nPUB=%s\nPSK=%s\n' "$PRIV" "$PUB" "$PSK"
         if not vals.get("PRIV") or not vals.get("PUB"):
             raise AppError("Failed to generate server keys")
         params = _default_awg_params()
+        for key in AWG_PARAM_KEYS:
+            value = cfg.get(key)
+            if value not in (None, ""):
+                params[key] = str(value)
+        # HeaderProtectionKey is per-server and never shared through presets.
+        params["HeaderProtectionKey"] = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
         iface = {
             "PrivateKey": vals["PRIV"],
             "Address": f"{subnet_addr}/{prefix}",
             "ListenPort": str(port),
+            "MTU": "1280",
             **params,
         }
         config_text = render_awg_config({"interface": iface, "peers": []})
@@ -373,6 +393,88 @@ else
 fi
 '''
     _run_ssh(server, script, timeout=35)
+
+def apply_server_config(db_path: str, server_id: int, config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Apply resolved AWG config to an existing server, preserving keys and clients."""
+    server = get_server(db_path, server_id)
+    container = server["container"]
+    with _lock_for(server_id):
+        detail = probe_server(db_path, server_id)
+        if not detail.get("container_exists"):
+            return install_server(db_path, server_id, config=config)
+        cfg = _resolve_awg_config(db_path, server_id, config)
+        parsed = detail.get("parsed") or parse_awg_config(detail.get("raw_config") or "")
+        iface = parsed.get("interface") or {}
+        if not iface:
+            raise AppError("AWG config is not available")
+        old_port = str(iface.get("ListenPort") or "")
+        configured_port = int(cfg.get("port") or 0)
+        new_port = configured_port or int(old_port or detail.get("listen_port") or 0)
+        if not (1 <= new_port <= 65535):
+            raise AppError("Invalid AWG listen port")
+        subnet = str(cfg.get("subnet") or iface.get("Address") or "10.8.1.0/24")
+        subnet_addr, prefix = _subnet_info(subnet)
+        new_addr = f"{subnet_addr}/{prefix}"
+        old_addr = str(iface.get("Address") or "")
+        for key in AWG_PARAM_KEYS:
+            if key == "HeaderProtectionKey":
+                continue
+            value = cfg.get(key)
+            if value not in (None, ""):
+                iface[key] = str(value)
+            elif key in ("I1", "I2", "I3", "I4", "I5", "ContentPaddingAddition"):
+                iface.pop(key, None)
+        iface["ListenPort"] = str(new_port)
+        iface["Address"] = new_addr
+        iface["MTU"] = "1280"
+        config_text = render_awg_config(parsed)
+        clients = detail.get("clients_table") or []
+        port_changed = str(new_port) != old_port
+        subnet_changed = new_addr != old_addr
+        if not port_changed and not subnet_changed:
+            _write_remote_awg(server, config_text, clients)
+            _run_ssh(
+                server,
+                _header().format(container=_sh_quote(container))
+                + '$SUDO docker exec "$C_NAME" ip link set dev awg0 mtu 1280 up >/dev/null 2>&1 || true\n',
+                timeout=20,
+            )
+            return probe_server(db_path, server_id)
+        _bootstrap.ensure_docker(server)
+        cfg_b64 = _b64(config_text)
+        ct_b64 = _b64(_serialize_clients_table(clients))
+        start_template = INSTALL_START_TEMPLATE.format(subnet=subnet_addr, prefix=prefix)
+        script = _header().format(container=_sh_quote(container)) + f'''
+set -e
+TMP=$(mktemp -d)
+mkdir -p "$TMP/awg" "$TMP/build"
+$SUDO docker cp "$C_NAME":/opt/amnezia/awg/. "$TMP/awg/"
+printf '%s' '{cfg_b64}' | base64 -d > "$TMP/awg/awg0.conf"
+printf '%s' '{ct_b64}' | base64 -d > "$TMP/awg/clientsTable"
+cat > "$TMP/build/start.sh" <<'STARTEOF'
+{start_template}
+STARTEOF
+cat > "$TMP/build/Dockerfile" <<'DOCKERFILEEOF'
+{INSTALL_DOCKERFILE}
+DOCKERFILEEOF
+$SUDO docker build -t amnezia-awg2:latest "$TMP/build" >/tmp/amnezia-build.log 2>&1 || {{ cat /tmp/amnezia-build.log >&2; rm -rf "$TMP"; exit 3; }}
+$SUDO docker rm -f "$C_NAME" >/dev/null 2>&1 || true
+$SUDO docker run -d --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 --restart always --privileged \\
+  --cap-add=NET_ADMIN --cap-add=SYS_MODULE \\
+  -p {new_port}:{new_port}/udp -v /lib/modules:/lib/modules \\
+  --sysctl net.ipv4.conf.all.src_valid_mark=1 \\
+  --name "$C_NAME" amnezia-awg2:latest >/dev/null
+$SUDO docker exec "$C_NAME" sh -c 'mkdir -p /opt/amnezia/awg'
+$SUDO docker cp "$TMP/awg/." "$C_NAME":/opt/amnezia/awg/
+$SUDO docker exec "$C_NAME" sh -c 'chmod 700 /opt/amnezia/awg; chmod 600 /opt/amnezia/awg/awg0.conf /opt/amnezia/awg/wireguard_psk.key /opt/amnezia/awg/wireguard_server_public_key.key 2>/dev/null || true'
+$SUDO docker restart "$C_NAME" >/dev/null
+rm -rf "$TMP"
+sleep 1
+echo APPLIED
+'''
+        _run_ssh(server, script, timeout=180)
+        return probe_server(db_path, server_id)
+
 
 def _read_remote_state(server: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]], str, str]:
     """Return parsed awg config, clientsTable list, server pubkey, raw clients json."""
@@ -479,6 +581,7 @@ def _client_native_config(server: dict[str, Any], detail: dict[str, Any], client
         "[Interface]",
         f"Address = {client_ip}/32",
         f"DNS = {dns}",
+        "MTU = 1280",
         f"PrivateKey = {private_key}",
     ]
     for key in ["Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4",
@@ -492,9 +595,13 @@ def _client_native_config(server: dict[str, Any], detail: dict[str, Any], client
         "[Peer]",
         f"PublicKey = {server_public_key}",
         f"PresharedKey = {psk}",
-        "AllowedIPs = 0.0.0.0/0, ::/0",
+        # The remote AWG server is IPv4-only; routing ::/0 would blackhole IPv6
+        # connections on Android devices. Keep client routing IPv4-only.
+        "AllowedIPs = 0.0.0.0/0",
         f"Endpoint = {endpoint_host}:{endpoint_port}",
-        "PersistentKeepalive = 25-35",
+        # A single keepalive value works with both older AmneziaWG clients
+        # (which do not parse range values) and current AWG 3.1 clients.
+        "PersistentKeepalive = 25",
     ]
     return "\n".join(lines) + "\n"
 
@@ -514,15 +621,15 @@ def _amnezia_client_config(server: dict[str, Any], detail: dict[str, Any], clien
     dns1 = dns_parts[0] if dns_parts else "1.1.1.1"
     dns2 = dns_parts[1] if len(dns_parts) > 1 else ""
     client_json: dict[str, Any] = {
-        "allowed_ips": ["0.0.0.0/0", "::/0"],
+        "allowed_ips": ["0.0.0.0/0"],
         "clientId": public_key,
         "client_ip": client_ip,
         "client_priv_key": private_key,
         "client_pub_key": public_key,
         "config": native,
         "hostName": endpoint_host,
-        "mtu": "1376",
-        "persistent_keep_alive": "25-35",
+        "mtu": "1280",
+        "persistent_keep_alive": "25",
         "port": endpoint_port,
         "psk_key": psk,
         "server_pub_key": server_pub,

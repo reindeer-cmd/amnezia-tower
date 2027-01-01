@@ -26,7 +26,7 @@ const svcLock = computed(() => {
   return jobs.activeJobFor("service", `${sid}:${protocol.value}`) || jobs.activeJobFor("server", sid);
 });
 const available = computed(() => (isXray.value ? !!(xray.value.container_exists && xray.value.ok) : !!detail.value.container_exists));
-const cfOn = computed(() => !!(cf.value.enabled && cf.value.config_ready));
+const cfOn = computed(() => !!(cf.value.ready && cf.value.config_ready));
 const endpointHost = computed(() => server.value.client_endpoint_host || server.value.ssh_host || "—");
 const endpointPort = computed(() => server.value.client_endpoint_port || detail.value.listen_port || server.value.detected_port || "—");
 const xHost = computed(() => (cfOn.value ? cf.value.worker_host : xray.value.endpoint_host || server.value.xray_client_endpoint_host || server.value.ssh_host || "—"));

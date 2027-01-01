@@ -79,6 +79,18 @@ export const useWorkspaceStore = defineStore("workspace", {
       this.services = resp.services;
       return resp.config;
     },
+    async updateServiceDefaultConfig(service: string, config: Record<string, any>) {
+      if (this.serverId == null) return null;
+      const resp = await api.services.updateDefaultConfig(this.serverId, service, config);
+      await this.refresh();
+      return resp;
+    },
+    async saveServicePreset(service: string, name: string, description: string, config: Record<string, any>) {
+      if (this.serverId == null) return null;
+      const resp = await api.services.savePreset(this.serverId, service, name, description, config);
+      await this.refresh();
+      return resp;
+    },
     async runServiceAction(service: string, action: string): Promise<{ job?: Job; result?: any }> {
       if (this.serverId == null) return {};
       const jobs = useJobsStore();

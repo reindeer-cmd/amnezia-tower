@@ -71,12 +71,30 @@ class ManagedClient(SQLModel, table=True):
     created_at: int
 
 
+class ConfigPreset(SQLModel, table=True):
+    __tablename__ = "config_presets"
+    __table_args__ = (
+        UniqueConstraint("service", "name", name="uq_config_preset_service_name"),
+        Index("idx_config_presets_service", "service"),
+    )
+    id: int | None = Field(default=None, primary_key=True)
+    service: str
+    name: str
+    description: str = ""
+    config_json: str = "{}"
+    is_default: int = 0
+    created_at: int = 0
+    updated_at: int = 0
+
+
 class ServerService(SQLModel, table=True):
     __tablename__ = "server_services"
     server_id: int = Field(primary_key=True)
     service: str = Field(primary_key=True)
     enabled: int = 1
     config_json: str = "{}"
+    config_mode: str = "custom"
+    preset_id: int | None = None
     updated_at: int = 0
 
 
@@ -374,6 +392,10 @@ _COLUMN_MIGRATIONS: dict[str, dict[str, str]] = {
         "last_active": "INTEGER NOT NULL DEFAULT 0",
         "name_source": "TEXT",
     },
+    "server_services": {
+        "config_mode": "TEXT NOT NULL DEFAULT 'custom'",
+        "preset_id": "INTEGER",
+    },
 }
 
 
@@ -453,6 +475,8 @@ def initialize_database(db_key: str) -> None:
         if session.get(CloudflareSetting, 1) is None:
             session.add(CloudflareSetting(id=1))
         session.commit()
+    from . import config_presets as preset_ops
+    preset_ops.ensure_default_presets(db_key)
     _INITIALIZED.add(_engine_key(db_key))
 
 
@@ -461,7 +485,7 @@ def database_initialized(db_key: str) -> bool:
 
 
 __all__ = [
-    "TowerMeta", "Server", "ManagedClient", "ServerService", "Job", "JobLock",
+    "TowerMeta", "Server", "ManagedClient", "ConfigPreset", "ServerService", "Job", "JobLock",
     "JobLog", "PanelUser", "PanelUserService", "CloudflareSetting", "ServerHistory",
     "Peer", "Sample", "Snapshot", "Event",
     "is_database_url", "sqlalchemy_url",

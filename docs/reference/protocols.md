@@ -12,6 +12,13 @@ the [Amnezia ecosystem](../knowledge/amnezia-ecosystem.md).
   `H1-H4`, `I1-I5`, `HeaderProtectionKey`, `ContentPaddingAddition`,
   `RekeyAfterTime`, `RekeyTimeout`, `RejectAfterTime`, `KeepaliveTimeout`,
   `MaxHandshakeAttempts`, `RandomTrailers`, `DisableCookies`).
+- New tower-provisioned servers default `RandomTrailers = off` and
+  `DisableCookies = off` for compatibility with older AmneziaWG 3.0 clients:
+  those clients send exact-size handshake initiations (accepted by a 3.1 server)
+  but drop handshake responses extended with random trailers, leaving the app
+  showing "connected" while no traffic decrypts. Keep `RandomTrailers` off on
+  both server and client config (regenerate the client config after changing an
+  existing server).
 - Users are peers: public key, optional preshared key, `AllowedIPs`; private
   keys/PSK for tower-created users are stored locally in `managed_clients`.
 - Config generation emits:
@@ -23,11 +30,13 @@ the [Amnezia ecosystem](../knowledge/amnezia-ecosystem.md).
 - The `amnezia-awg2` image runs the bundled Go userspace daemon
   (`amneziawg-go`) when the host lacks the AmneziaWG kernel module; the
   `ip link add ... type amneziawg` / "Missing WireGuard kernel module" fallback
-  lines are expected on such hosts and AWG still runs normally. The container
-  startup sets `WG_PROCESS_FOREGROUND=1` and
-  `WG_QUICK_USERSPACE_IMPLEMENTATION=amneziawg-go` (suppressing the misleading
-  "not required" banner), and keeps `/opt/amnezia/awg` at mode `700` with
-  `awg0.conf` and key files at mode `600` (no world-readable warning).
+  lines are expected on such hosts and AWG still runs normally. Container
+  startup sets only `WG_QUICK_USERSPACE_IMPLEMENTATION=amneziawg-go` and
+  explicitly unsets `WG_PROCESS_FOREGROUND`: `awg-quick` waits for
+  `amneziawg-go` to daemonize before configuring addressing, routes, interface
+  UP state and firewall rules, so foreground mode makes `awg-quick` hang and
+  leaves `awg0` DOWN with no traffic. `/opt/amnezia/awg` stays at mode `700`
+  with `awg0.conf` and key files at mode `600` (no world-readable warning).
 - Client endpoint can be overridden per server (for example a LAN port-hopping
   relay).
 
@@ -73,9 +82,10 @@ the [Amnezia ecosystem](../knowledge/amnezia-ecosystem.md).
   - `vless://` share link + QR (native clients such as v2rayNG/NekoBox/Hiddify)
   - Amnezia `vpn://` key/chunked QR (Amnezia app Xray container metadata with
     transport/security/flow/SNI/fingerprint/ALPN/xhttp/mkcp fields).
-- When Cloudflare Worker mode is enabled per server, configs switch to VLESS +
-  WebSocket + TLS through the Worker host (see
-  [Cloudflare Worker](../operations/cloudflare-worker.md)).
+- When a server's Cloudflare agent is configured with a complete Worker
+  endpoint, configs automatically switch to VLESS + WebSocket + TLS through the
+  Worker host (see [Cloudflare Worker](../operations/cloudflare-worker.md)).
+  AmneziaWG UDP configs always use the direct server endpoint.
 
 ## Cloudflare Xray origin
 

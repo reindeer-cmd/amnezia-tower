@@ -147,6 +147,34 @@ class RawUserRenameRequest(RawUserClientRequest):
 
 
 class ServiceConfigUpdate(StrictModel):
+    config_mode: Literal["default", "preset", "custom"] | None = None
+    preset_id: int | None = None
+    # AWG
+    subnet: str | None = None
+    Jc: int | str | None = None
+    Jmin: int | str | None = None
+    Jmax: int | str | None = None
+    S1: int | str | None = None
+    S2: int | str | None = None
+    S3: int | str | None = None
+    S4: int | str | None = None
+    H1: int | str | None = None
+    H2: int | str | None = None
+    H3: int | str | None = None
+    H4: int | str | None = None
+    I1: str | None = None
+    I2: str | None = None
+    I3: str | None = None
+    I4: str | None = None
+    I5: str | None = None
+    ContentPaddingAddition: str | None = None
+    RekeyAfterTime: str | None = None
+    RekeyTimeout: str | None = None
+    RejectAfterTime: str | None = None
+    KeepaliveTimeout: str | None = None
+    MaxHandshakeAttempts: str | None = None
+    RandomTrailers: str | None = None
+    DisableCookies: str | None = None
     # Cloudflare
     enabled: bool | None = None
     api_token: str | None = None
@@ -196,6 +224,31 @@ class ServiceConfigUpdate(StrictModel):
     mkcp_downlink_capacity: int | str | None = None
     mkcp_cwnd_multiplier: int | str | None = None
     mkcp_max_sending_window: int | str | None = None
+
+
+class ConfigPresetCreate(StrictModel):
+    service: str
+    name: str
+    description: str = ""
+    config: dict[str, Any] = Field(default_factory=dict)
+    is_default: bool = False
+
+
+class ConfigPresetUpdate(StrictModel):
+    name: str | None = None
+    description: str | None = None
+    config: dict[str, Any] | None = None
+    is_default: bool | None = None
+
+
+class ServicePresetConfigRequest(StrictModel):
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ServiceSavePresetRequest(StrictModel):
+    name: str
+    description: str = ""
+    config: dict[str, Any] = Field(default_factory=dict)
 
 
 class CloudflareConfigUpdate(StrictModel):
@@ -253,6 +306,14 @@ class PanelUserUpdate(StrictModel):
 class PanelUserConfigRequest(StrictModel):
     server_id: int
     service: str
+
+
+class ConfigPresetListEnvelope(ApiModel):
+    presets: list[dict[str, Any]]
+
+
+class ConfigPresetEnvelope(ApiModel):
+    preset: dict[str, Any]
 
 
 # ---------------------------------------------------------------------------

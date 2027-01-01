@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Amnezia VPN Panel</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2334d399'/%3E%3Cpath d='M32 12 48 50h-7l-3-8H26l-3 8h-7zm0 12-4 11h8z' fill='%2304140e'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="app-shell">
+  <div class="backdrop"></div>
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <div class="logo" aria-hidden="true">A</div>
+      <div>
+        <strong>Amnezia Panel</strong>
+        <span>VPN management</span>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <button class="side-link is-active" data-nav="activity">
+        <span class="side-ico">◉</span> Overview
+      </button>
+      <button class="side-link" data-nav="servers">
+        <span class="side-ico">▤</span> All servers
+      </button>
+      <button class="side-link" data-nav="panel-users">
+        <span class="side-ico">👤</span> Users
+      </button>
+    </nav>
+    <div class="sidebar-section-head">
+      <span>Servers</span>
+      <button class="sidebar-add" id="sidebar-add-server" title="Add server">＋</button>
+    </div>
+    <div id="sidebar-servers" class="sidebar-servers">
+      <div class="sidebar-empty">Loading…</div>
+    </div>
+    <div class="sidebar-footer">Local Docker · SSH management</div>
+  </aside>
+
+  <main class="main-shell">
+    <header class="topbar">
+      <div class="brand">
+        <button class="icon-btn sidebar-toggle" id="sidebar-toggle" aria-label="Toggle menu">☰</button>
+        <div class="brand-text">
+          <h1 id="page-title">Amnezia VPN Activity</h1>
+          <p id="server-meta">Connecting to server…</p>
+        </div>
+      </div>
+      <div class="controls">
+        <button id="jobs-toggle" class="ghost-btn small" title="Background jobs">Jobs <span class="pill-count" id="jobs-count">0</span></button>
+        <div id="status-pill" class="status-pill is-loading">
+          <span class="status-dot"></span>
+          <span id="status-text">Connecting</span>
+        </div>
+        <div class="segmented" id="range-controls" role="group" aria-label="Time range">
+          <button class="range-btn" data-range="1h">1h</button>
+          <button class="range-btn" data-range="6h">6h</button>
+          <button class="range-btn is-active" data-range="24h">24h</button>
+          <button class="range-btn" data-range="7d">7d</button>
+          <button class="range-btn" data-range="30d">30d</button>
+        </div>
+        <select id="refresh-select" class="ghost-select" aria-label="Auto refresh interval">
+          <option value="5000">Auto 5s</option>
+          <option value="10000" selected>Auto 10s</option>
+          <option value="30000">Auto 30s</option>
+          <option value="0">Paused</option>
+        </select>
+        <button id="refresh-btn" class="icon-btn" title="Refresh now" aria-label="Refresh now">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="content-shell">
+    <div id="view-activity" class="view">
+    <div id="error-banner" class="banner hidden" role="alert"></div>
+
+    <section class="kpis" aria-label="Summary">
+      <article class="card kpi kpi-primary">
+        <div class="kpi-label">Online now</div>
+        <div class="kpi-value" id="kpi-online">—</div>
+        <div class="kpi-sub" id="kpi-online-sub">recent handshake peers</div>
+      </article>
+      <article class="card kpi">
+        <div class="kpi-label">Active today</div>
+        <div class="kpi-value" id="kpi-dau">—</div>
+        <div class="kpi-sub">last 24 hours</div>
+      </article>
+      <article class="card kpi">
+        <div class="kpi-label">Active in 30 days</div>
+        <div class="kpi-value" id="kpi-mau">—</div>
+        <div class="kpi-sub">monthly active peers</div>
+      </article>
+      <article class="card kpi">
+        <div class="kpi-label">Configured peers</div>
+        <div class="kpi-value" id="kpi-peers">—</div>
+        <div class="kpi-sub" id="kpi-peers-sub">on server</div>
+      </article>
+      <article class="card kpi">
+        <div class="kpi-label">Total traffic</div>
+        <div class="split-value">
+          <span class="dl"><span class="arrow">↓</span> <b id="kpi-download-total">—</b></span>
+          <span class="up"><span class="arrow">↑</span> <b id="kpi-upload-total">—</b></span>
+        </div>
+        <div class="kpi-sub">download / upload since peer creation</div>
+      </article>
+      <article class="card kpi">
+        <div class="kpi-label">Throughput now</div>
+        <div class="split-value">
+          <span class="dl"><span class="arrow">↓</span> <b id="kpi-download-rate">—</b></span>
+          <span class="up"><span class="arrow">↑</span> <b id="kpi-upload-rate">—</b></span>
+        </div>
+        <div class="kpi-sub">current download / upload rate</div>
+      </article>
+    </section>
+
+    <section class="charts">
+      <article class="card chart-card">
+        <header class="card-head">
+          <div>
+            <h2>Active peers</h2>
+            <p>Average online peers per bucket</p>
+          </div>
+          <span class="legend"><i class="legend-dot online"></i> online</span>
+        </header>
+        <div id="online-chart" class="chart" aria-label="Online peers over time"></div>
+      </article>
+      <article class="card chart-card">
+        <header class="card-head">
+          <div>
+            <h2>Traffic throughput</h2>
+            <p>Bytes per second on the AWG interface</p>
+          </div>
+          <span class="legend-group">
+            <span class="legend"><i class="legend-dot dl"></i> download</span>
+            <span class="legend"><i class="legend-dot up"></i> upload</span>
+          </span>
+        </header>
+        <div id="traffic-chart" class="chart" aria-label="Traffic throughput over time"></div>
+      </article>
+    </section>
+
+    <section class="lower">
+      <article class="card table-card">
+        <header class="card-head">
+          <div>
+            <h2>Users</h2>
+            <p id="peer-count">Per-user download, upload, online status and last seen</p>
+          </div>
+        </header>
+        <div class="table-wrap">
+          <table class="peers-table">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Status</th>
+                <th>Endpoint</th>
+                <th>Last seen</th>
+                <th class="num">Download</th>
+                <th class="num">Upload</th>
+                <th>Traffic</th>
+              </tr>
+            </thead>
+            <tbody id="peers-body">
+              <tr><td colspan="7" class="empty">Waiting for data…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card events-card">
+        <header class="card-head">
+          <div>
+            <h2>Recent activity</h2>
+            <p>Connect / disconnect events</p>
+          </div>
+        </header>
+        <div id="events-list" class="events-list">
+          <div class="empty">No events yet</div>
+        </div>
+      </article>
+    </section>
+
+    <footer class="footer" id="footer-info">Amnezia VPN Activity Dashboard</footer>
+    </div>
+    <section id="view-servers" class="view hidden">
+      <div class="view-head">
+        <div>
+          <h2>All servers</h2>
+          <p>Select a server to manage its services, users and configs</p>
+        </div>
+        <div class="view-actions">
+          <button class="ghost-btn" id="refresh-servers-btn">Refresh</button>
+          <button class="primary-btn" id="add-server-btn">+ Add server</button>
+        </div>
+      </div>
+      <div id="database-card" class="card database-card"></div>
+      <div id="servers-grid" class="servers-grid">
+        <div class="card empty-card">Loading servers…</div>
+      </div>
+    </section>
+
+    <section id="view-panel-users" class="view hidden">
+      <div class="view-head">
+        <div>
+          <h2>Users</h2>
+          <p>Unified panel users with service assignments, quotas, expiry and server-side accounts</p>
+        </div>
+        <div class="view-actions">
+          <button class="ghost-btn" id="panel-users-refresh-btn">Refresh</button>
+          <button class="primary-btn" id="add-panel-user-btn">+ Add user</button>
+        </div>
+      </div>
+      <div id="panel-users-list" class="card table-card"><div class="empty">Loading users…</div></div>
+    </section>
+
+    <section id="view-server" class="view hidden">
+      <div class="ws-head">
+        <div class="ws-title-wrap">
+          <button class="ghost-btn small" id="ws-back-btn">← Servers</button>
+          <div>
+            <h2 id="ws-server-name">Server</h2>
+            <p id="ws-server-host" class="mono">—</p>
+          </div>
+        </div>
+        <div class="ws-head-actions">
+          <span id="ws-status"></span>
+          <button class="ghost-btn" id="ws-refresh-btn">Refresh</button>
+          <button class="primary-btn" id="ws-provision-btn">Provision / repair</button>
+        </div>
+      </div>
+      <nav class="ws-tabs" id="ws-tabs">
+        <button class="ws-tab is-active" data-ws-tab="dashboard">Dashboard</button>
+        <button class="ws-tab" data-ws-tab="services">Services</button>
+        <button class="ws-tab" data-ws-tab="users">Users &amp; Configs</button>
+        <button class="ws-tab" data-ws-tab="settings">Settings</button>
+      </nav>
+      <div id="ws-panel-dashboard" class="ws-panel"><div class="card empty-card">Loading server…</div></div>
+      <div id="ws-panel-services" class="ws-panel hidden"><div class="card empty-card">Loading services…</div></div>
+      <div id="ws-panel-users" class="ws-panel hidden">
+        <div id="server-summary" class="card detail-card"></div>
+        <div class="protocol-switch" id="protocol-switch" role="tablist" aria-label="VPN protocol">
+          <button type="button" class="protocol-btn is-active" data-protocol="awg" role="tab">
+            AmneziaWG <span class="pill-count" id="awg-count">0</span>
+          </button>
+          <button type="button" class="protocol-btn" data-protocol="xray" role="tab">
+            Xray <span class="pill-sub">VLESS+REALITY / Cloudflare WS</span> <span class="pill-count" id="xray-count">0</span>
+          </button>
+        </div>
+        <article class="card table-card manage-table-card">
+          <header class="card-head">
+            <div>
+              <h2 id="manage-users-title">AmneziaWG users</h2>
+              <p id="manage-user-count">—</p>
+            </div>
+            <form id="create-user-form" class="inline-form">
+              <input id="new-user-name" placeholder="New AmneziaWG user" maxlength="80" required>
+              <button type="submit" class="primary-btn" id="create-user-btn">+ Create AWG user</button>
+            </form>
+          </header>
+          <div class="table-wrap">
+            <table class="peers-table manage-users-table">
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th id="th-user-col2">Client IP</th>
+                  <th id="th-user-col3">Public key</th>
+                  <th>Created</th>
+                  <th>Config</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="manage-users-body"></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+      <div id="ws-panel-settings" class="ws-panel hidden"><div class="card empty-card">Loading settings…</div></div>
+    </section>
+    </div>
+  </main>
+
+  <div id="server-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="server-modal-title">
+    <div class="modal-card modal-wide">
+      <header class="modal-head">
+        <h3 id="server-modal-title">Add server</h3>
+        <button class="icon-btn modal-close" data-close="server-modal" aria-label="Close">✕</button>
+      </header>
+      <form id="server-form" class="form-grid">
+        <label>Server name<input id="srv-name" required placeholder="My Amnezia server"></label>
+        <label>SSH host / IP<input id="srv-host" required placeholder="203.0.113.10"></label>
+        <label>SSH port<input id="srv-port" type="number" min="1" max="65535" value="22"></label>
+        <label>SSH user<input id="srv-user" required placeholder="root" value="root"></label>
+        <label>SSH password<input id="srv-password" type="password" placeholder="Password (leave empty to keep)" autocomplete="new-password"></label>
+        <label>AWG container<input id="srv-container" value="amnezia-awg2"></label>
+        <label>AWG endpoint override host<input id="srv-endpoint-host" placeholder="Optional (e.g. relay LAN IP)"></label>
+        <label>AWG endpoint override port<input id="srv-endpoint-port" type="number" min="1" max="65535" placeholder="Optional"></label>
+        <label>Xray container<input id="srv-xray-container" value="amnezia-xray"></label>
+        <label>Xray endpoint override host<input id="srv-xray-endpoint-host" placeholder="Optional (default: SSH host)"></label>
+        <label>Xray endpoint override port<input id="srv-xray-endpoint-port" type="number" min="1" max="65535" placeholder="Optional (default: 443)"></label>
+        <label>Client DNS<input id="srv-dns" value="1.1.1.1, 8.8.8.8"></label>
+        <div class="provision-box" id="srv-provision-box">
+          <div class="provision-title">Provision on fresh server</div>
+          <label class="check-label"><input id="prov-awg" type="checkbox" checked> AmneziaWG core</label>
+          <label class="check-label"><input id="prov-xray" type="checkbox" checked> Xray core (VLESS + REALITY)</label>
+          <label class="check-label"><input id="prov-dns" type="checkbox" checked> Amnezia DNS</label>
+          <label class="check-label"><input id="prov-mt" type="checkbox" checked> Telegram MTProxy</label>
+          <label class="check-label"><input id="prov-cloudflare" type="checkbox" checked> Cloudflare origin sync</label>
+        </div>
+        <div class="form-error hidden" id="server-form-error"></div>
+        <div class="modal-actions">
+          <button type="button" class="ghost-btn" data-close="server-modal">Cancel</button>
+          <button type="submit" class="primary-btn" id="server-save-btn">Test, save &amp; provision</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="panel-user-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="panel-user-modal-title">
+    <div class="modal-card modal-wide">
+      <header class="modal-head">
+        <h3 id="panel-user-modal-title">Add user</h3>
+        <button class="icon-btn modal-close" data-close="panel-user-modal" aria-label="Close">✕</button>
+      </header>
+      <form id="panel-user-form" class="form-grid">
+        <label>User name<input id="pu-name" required maxlength="80" placeholder="alice"></label>
+        <label>Note<input id="pu-note" maxlength="500" placeholder="Optional note"></label>
+        <label>Expiration time<input id="pu-expires" type="datetime-local"></label>
+        <label>Data limit (GB, 0 = unlimited)<input id="pu-data-limit" type="number" min="0" step="0.1" value="0"></label>
+        <label>Speed limit (Mbps, 0 = unlimited)<input id="pu-speed-limit" type="number" min="0" step="0.1" value="0"></label>
+        <label class="check-label"><input id="pu-enabled" type="checkbox" checked> Enabled</label>
+        <div class="pu-assignments-box">
+          <div class="provision-title">Service access &amp; protocols (server-level configs are reused)</div>
+          <div id="pu-assignments" class="pu-assignments"></div>
+        </div>
+        <div class="form-error hidden" id="panel-user-error"></div>
+        <div class="modal-actions">
+          <button type="button" class="ghost-btn" data-close="panel-user-modal">Cancel</button>
+          <button type="submit" class="primary-btn" id="panel-user-save-btn">Save &amp; sync user</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="panel-user-config-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="panel-user-config-title">
+    <div class="modal-card">
+      <header class="modal-head">
+        <h3 id="panel-user-config-title">User configs</h3>
+        <button class="icon-btn modal-close" data-close="panel-user-config-modal" aria-label="Close">✕</button>
+      </header>
+      <div id="panel-user-config-list" class="pu-config-list"></div>
+      <div id="panel-user-config-result" class="hint"></div>
+    </div>
+  </div>
+
+  <div id="config-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="config-title">
+    <div class="modal-card modal-wide">
+      <header class="modal-head">
+        <h3 id="config-title">User config</h3>
+        <button class="icon-btn modal-close" data-close="config-modal" aria-label="Close">✕</button>
+      </header>
+      <div class="config-layout">
+        <div class="qr-panel">
+          <div class="qr-group-label">Amnezia app <span class="qr-group-sub">scan all QR codes in order</span></div>
+          <div id="config-qr" class="qr-box"></div>
+          <p class="hint" id="config-qr-hint">Scan each QR with Amnezia app</p>
+          <div id="config-vless-qr-wrap" class="native-qr-wrap hidden">
+            <div class="qr-group-label">Native Xray app <span class="qr-group-sub">vless:// link</span></div>
+            <div id="config-vless-qr" class="qr-box"></div>
+            <p class="hint">Scan with v2rayNG, NekoBox, Hiddify or another VLESS client</p>
+          </div>
+        </div>
+        <div class="config-panel">
+          <div id="config-meta" class="config-meta"></div>
+          <label class="field-label"><span id="config-native-label">AmneziaWG native config</span>
+            <textarea id="config-native" readonly rows="10"></textarea>
+          </label>
+          <div class="config-buttons">
+            <button type="button" class="ghost-btn" id="copy-native-btn">Copy config</button>
+            <button type="button" class="ghost-btn" id="download-native-btn">Download .conf</button>
+          </div>
+          <div id="config-vless-section" class="hidden">
+            <label class="field-label"><span id="config-vless-label">Native Xray share link (vless://)</span>
+              <textarea id="config-vless-url" readonly rows="3"></textarea>
+            </label>
+            <div class="config-buttons">
+              <button type="button" class="ghost-btn" id="copy-vless-btn">Copy VLESS link</button>
+              <button type="button" class="ghost-btn" id="download-vless-btn">Download vless.txt</button>
+            </div>
+          </div>
+          <label class="field-label"><span id="config-vpn-label">Amnezia vpn:// key (for Amnezia app)</span>
+            <textarea id="config-vpn-url" readonly rows="4"></textarea>
+          </label>
+          <div class="config-buttons">
+            <button type="button" class="ghost-btn" id="copy-vpn-btn">Copy vpn:// key</button>
+            <button type="button" class="ghost-btn" id="download-vpn-btn">Download .vpn config</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="jobs-tray" class="jobs-tray hidden"></div>
+  <div id="jobs-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="jobs-modal-title">
+    <div class="modal-card modal-wide">
+      <header class="modal-head">
+        <h3 id="jobs-modal-title">Background jobs</h3>
+        <button class="icon-btn modal-close" data-close="jobs-modal" aria-label="Close">✕</button>
+      </header>
+      <div id="jobs-list" class="jobs-list"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden" role="status"></div>
+  <div id="chart-tooltip" class="chart-tooltip hidden" role="status"></div>
+  <script src="/static/app.js"></script>
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "clients": [
+    {
+      "name": "Android phone",
+      "public_key": "paste-the-full-or-first-8+-chars-of-client-public-key",
+      "allowed_ip": "10.8.1.1"
+    },
+    {
+      "name": "Linux laptop",
+      "allowed_ip": "10.8.1.2"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+data
+tests
+.clone-logs
+*.db
+*.db-wal
+*.db-shm
+__pycache__
+.git

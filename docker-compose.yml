@@ -1,0 +1,33 @@
+services:
+  vpn-dashboard:
+    build: .
+    image: amnezia-vpn-dashboard:local
+    container_name: amnezia-vpn-dashboard
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - vpn-dashboard-data:/data
+      - ./clients.json:/app/clients.json:ro
+    environment:
+      AWG_CONTAINERS: ${AWG_CONTAINERS:-amnezia-awg2}
+      DASHBOARD_DB: /data/activity.db
+      CLIENTS_FILE: /app/clients.json
+      SERVER_NAME: ${SERVER_NAME:-Amnezia VPN}
+      DASHBOARD_HOST: 0.0.0.0
+      DASHBOARD_PORT: 8080
+      SCRAPE_INTERVAL: ${SCRAPE_INTERVAL:-20}
+      TRACKER_INTERVAL: ${TRACKER_INTERVAL:-60}
+      ONLINE_WINDOW: ${ONLINE_WINDOW:-300}
+      RETENTION_DAYS: ${RETENTION_DAYS:-30}
+      DASHBOARD_USER: ${DASHBOARD_USER:-admin}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  vpn-dashboard-data:

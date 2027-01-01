@@ -18,7 +18,7 @@ Basic auth (`DASHBOARD_USER`/`DASHBOARD_PASSWORD`).
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/` | Dashboard UI (`static/index.html`) |
+| GET | `/` | Vue dashboard UI (`static/index.html`, built by Vite) |
 | GET | `/static/...` | Static assets |
 | GET | `/healthz` | `{"ok": true}` (always public) |
 | GET | `/docs`, `/redoc`, `/openapi.json` | Swagger/ReDoc/OpenAPI schema |
@@ -45,8 +45,9 @@ Basic auth (`DASHBOARD_USER`/`DASHBOARD_PASSWORD`).
 |---|---|---|
 | GET | `/api/servers/{id}/services` | All service statuses/configs |
 | GET | `/api/servers/{id}/services/{service}` | Service config + status |
+| GET | `/api/servers/{id}/services/{service}/logs` | Fast synchronous container logs (`{ok, service, container, logs}`); not a job, not persisted |
 | PATCH/POST | `/api/servers/{id}/services/{service}` | Update service config (`ServiceConfigUpdate`); synchronous local write checking server/service locks |
-| POST | `/api/servers/{id}/services/{service}/{action}` | 202 job: `install`, `configure`, `apply`, `reinstall`, `start`, `stop`, `restart`, `logs`; Cloudflare also `deploy`, `test` |
+| POST | `/api/servers/{id}/services/{service}/{action}` | 202 job: `install`, `configure`, `apply`, `reinstall`, `start`, `stop`, `restart`; Cloudflare also `deploy`, `test` (a `logs` POST remains for compatibility but returns immediately without persisting) |
 
 Service IDs: `awg`, `xray`, `cloudflare`, `dns`, `telegram_mt`, `telegram_web`.
 
@@ -108,7 +109,7 @@ Cloudflare configuration/actions use `/api/servers/{id}/services/cloudflare`.
 |---|---|---|
 | GET | `/api/cloudflare` | Public global Cloudflare settings |
 | POST/PATCH | `/api/cloudflare` | Update settings (`CloudflareConfigUpdate`; token write-only) |
-| POST | `/api/cloudflare/deploy` | 202 job: sync origin + deploy Worker via API (optional `{"server_id"}`; locks server/service) |
+| POST | `/api/cloudflare/deploy` | 202 job: sync origin + deploy Worker via API (optional `{"server_id"}`; locks server/service). Worker deploy requires token scope Account → Workers Scripts → Edit; errors include a scope hint |
 | POST | `/api/cloudflare/test` | 202 job: test Worker `/health` (optional `{"server_id"}`; locks `cloudflare:global` or server/service) |
 
 ## Errors

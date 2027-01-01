@@ -16,6 +16,9 @@ Start with the living documentation and knowledge base:
 - **FastAPI backend**: Pydantic v2 request/action/response models, SQLModel
   (SQLAlchemy) ORM over SQLite, dependency-injector application container,
   uvicorn server, and OpenAPI docs.
+- **Vue 3 frontend**: TypeScript + Vite + Pinia + Vue Router, clean layered
+  structure, light/dark theme, minimal inline icons, aligned database/history
+  cards, ephemeral fast service logs and guarded Cloudflare/Telegram actions.
 - **Servers over SSH**: add/probe/edit/delete/provision servers, manage Docker
   services and inspect service logs/configs.
 - **Server workspace**: Dashboard, Services, Users & Configs, and Settings tabs.
@@ -50,8 +53,25 @@ installs the runtime requirements plus `openssh-client`, `sshpass`, and
 `qrencode`, so the host needs Docker only.
 
 ```bash
-./deploy.sh            # or: docker compose up -d --build
+make start             # or ./deploy.sh / docker compose up -d --build
 # open http://127.0.0.1:8080
+```
+
+Useful Make targets:
+
+```bash
+make help              # list targets
+make start             # build Vue frontend + image and start tower
+make logs              # follow container logs
+make health            # health check
+make stop              # stop tower (keeps data volume)
+make rebuild           # force rebuild/recreate
+make backend           # run FastAPI backend locally
+make backend-dev       # local FastAPI dev with autoreload
+make frontend-build    # build Vue app into git-ignored static/
+make frontend-dev      # Vite dev server with /api proxy
+make test              # pytest
+make typecheck         # vue-tsc
 ```
 
 - Container: `amnezia-vpn-dashboard`, bound to `127.0.0.1:8080`
@@ -65,11 +85,11 @@ installs the runtime requirements plus `openssh-client`, `sshpass`, and
 Useful commands:
 
 ```bash
-docker compose ps
-docker compose logs -f vpn-dashboard
-docker compose up -d --build
-docker compose down
-curl http://127.0.0.1:8080/healthz
+make ps
+make logs
+make rebuild
+make stop
+make health
 docker exec amnezia-vpn-dashboard tail -f /data/logs/amnezia-tower.log
 ```
 
@@ -109,6 +129,7 @@ Docker or real servers are needed.
 
 ```text
 AGENTS.md                 # agent/contributor workflow and docs-update rules
+Makefile                  # start/stop/logs/build/frontend/backend/test commands
 requirements.txt          # runtime dependencies (FastAPI, SQLModel, etc.)
 requirements-dev.txt      # runtime + pytest/httpx for local development
 backend/
@@ -118,8 +139,15 @@ backend/
   infrastructure/         # SQLModel ORM, SQLite, SSH/remote adapters, logging/config
   container.py            # dependency-injector application container
   main.py                 # uvicorn entrypoint
-static/                   # HTML/CSS/ES modules (no build step)
-backend/tests/            # pytest suite (API, jobs/locks, ORM, activity, protocols, DB, enforcement)
+  tests/                  # pytest suite (API, jobs/locks, ORM, activity, protocols, services, DB, enforcement)
+frontend/
+  src/domain/             # types, formatting, constants
+  src/infrastructure/     # typed API client/download helpers
+  src/application/stores/ # Pinia stores/use cases
+  src/presentation/       # App shell, views, components
+  src/styles/             # base styles + light/dark theme
+  package.json / vite.config.ts
+static/                   # git-ignored build output generated from frontend/ (Docker builds it)
 docs/                     # categorized project knowledge base
 Dockerfile / docker-compose.yml / deploy.sh
 clients.json              # empty alias override file

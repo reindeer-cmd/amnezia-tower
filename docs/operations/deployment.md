@@ -10,20 +10,41 @@ servers over SSH. Do not run a dashboard container on the VPN servers.
   needs root or passwordless sudo plus Docker access.
 - Remote servers must have `python3` available for the installed offline user
   enforcer (used by the systemd timer/cron fallback).
-- The Docker image is self-contained: it creates `/opt/venv`, installs runtime
-  requirements from `requirements.txt` (FastAPI, uvicorn, Pydantic, pydantic-
-  settings, dependency-injector, SQLModel/SQLAlchemy), and installs
-  `openssh-client`, `sshpass`, `qrencode` on Debian bookworm-slim. No host Python
-  packages are needed to run Docker.
+- The Docker image is self-contained: a frontend builder stage installs
+  Node.js/npm and builds the Vue 3/Vite app (`frontend/` → `/app/static`), then
+  the runtime stage creates `/opt/venv`, installs `requirements.txt` (FastAPI,
+  uvicorn, Pydantic, pydantic-settings, dependency-injector, SQLModel/SQLAlchemy),
+  and installs `openssh-client`, `sshpass`, `qrencode` on Debian bookworm-slim.
+  No host Python/Node setup is needed to run the panel with Docker.
 
 ## Local Docker deployment
 
 From the repository root:
 
 ```bash
-./deploy.sh
-# equivalent: docker compose up -d --build
+make start             # or ./deploy.sh / docker compose up -d --build
 # open http://127.0.0.1:8080
+```
+
+Useful Makefile commands (`make help` lists all):
+
+```bash
+make start / up / tower   # build frontend+image and start Docker Compose
+make stop / down          # stop containers (keeps data volume)
+make restart              # restart containers
+make rebuild              # rebuild and recreate
+make logs                 # follow container logs
+make logs-backend         # tail /data/logs/amnezia-tower.log in container
+make ps / health          # compose status / health check
+make shell                # shell inside container
+make backend              # run FastAPI backend locally
+make backend-dev          # local uvicorn --reload --factory
+make frontend-install     # npm install in frontend/
+make frontend-build       # build Vue app into git-ignored static/
+make frontend-dev         # Vite dev server (proxies /api to :8080)
+make typecheck            # vue-tsc
+make test                 # pytest
+make compose-config       # validate/show Docker Compose config
 ```
 
 - Container: `amnezia-vpn-dashboard`, command `python3 -m backend.main`
@@ -69,6 +90,15 @@ python3 -m venv <your-venv>
 source <your-venv>/bin/activate
 pip install -r requirements-dev.txt
 python -m pytest
+```
+
+Frontend development uses Node.js/npm (Vite builds into `../static`, git-ignored):
+
+```bash
+make frontend-install
+make frontend-build
+make typecheck
+# or: make frontend-dev  (runs Vite on :5173 proxying /api to :8080)
 ```
 
 The tests are hermetic: they use temporary SQLite databases, FastAPI

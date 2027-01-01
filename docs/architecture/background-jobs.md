@@ -74,8 +74,10 @@ Jobs tray/modal; `activeJobFor()` matches any lock in a job's `locks` array.
 
 - Server: create (`POST /api/servers`), probe, install AWG, update (`PATCH`),
   delete, provision.
-- Services: install/configure/apply/reinstall, start/stop/restart, logs,
-  Cloudflare origin sync/deploy/test (per-server and global deploy/test).
+- Services: install/configure/apply/reinstall, start/stop/restart, Cloudflare
+  origin sync/deploy/test (per-server and global deploy/test). Container logs are
+  fetched synchronously via `GET /api/servers/{id}/services/{service}/logs`
+  (not a job and never stored in job results/DB).
 - Raw server users (AWG/Xray): create, config/QR, reset keys/UUID, rename,
   delete.
 - Panel users: create/update/delete/sync and config/link generation.
@@ -88,8 +90,8 @@ Jobs tray/modal; `activeJobFor()` matches any lock in a job's `locks` array.
 
 - `GET /api/jobs?limit=N` — recent jobs (clamped 1..200).
 - `GET /api/jobs/{id}` — job state, locks, and parsed `result` if finished.
-- Polling is done in `static/js/jobs.js`; `waitForJob()` resolves when a job
-  reaches `success` or `failed`.
+- Polling is done in `frontend/src/application/stores/jobs.ts` (Pinia);
+  `waitForJob()` resolves when a job reaches `success` or `failed`.
 
 ## Related
 

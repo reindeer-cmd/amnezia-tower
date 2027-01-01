@@ -440,7 +440,7 @@ fi
 if $SUDO docker ps -a --format '{{{{.Names}}}}' | grep -qx {_sh_quote(container)}; then
   $SUDO docker rm -f {_sh_quote(container)} >/dev/null
 fi
-$SUDO docker run -d --log-driver none --restart always --network amnezia-dns-net \
+$SUDO docker run -d --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 --restart always --network amnezia-dns-net \
   --ip=172.29.172.254 --name {_sh_quote(container)} amnezia-dns:latest >/dev/null
 sleep 0.5
 $SUDO docker ps --filter name={_sh_quote(container)} --format '{{{{.Names}}}} {{{{.Status}}}}'
@@ -527,7 +527,7 @@ fi
 if $SUDO docker ps -a --format '{{{{.Names}}}}' | grep -qx {_sh_quote(xname)}; then
   $SUDO docker rm -f {_sh_quote(xname)} >/dev/null
 fi
-$SUDO docker run -d --log-driver none --restart always --name {_sh_quote(xname)} \\
+$SUDO docker run -d --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 --restart always --name {_sh_quote(xname)} \\
   --entrypoint xray -p 443:443/tcp -p 443:443/udp \\
   -v /opt/amnezia/xray:/opt/amnezia/xray amnezia-xray:latest \\
   run -c /opt/amnezia/xray/server.json >/dev/null
@@ -601,7 +601,8 @@ fi
 if $SUDO docker ps -a --format '{{{{.Names}}}}' | grep -qx {_sh_quote(MT_CONTAINER)}; then
   $SUDO docker rm -f {_sh_quote(MT_CONTAINER)} >/dev/null
 fi
-$SUDO docker run -d --name {_sh_quote(MT_CONTAINER)} --restart always \\
+$SUDO docker run -d --name {_sh_quote(MT_CONTAINER)} --restart always \
+  --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 \\
   -p {port}:{port}/tcp \\
   -e MTPROXY_PORT={port} \\
   -e MTPROXY_TRANSPORT_MODE={_sh_quote(mode)} \\
@@ -656,11 +657,14 @@ def install_telegram_web(db_path: str, server_id: int, force: bool = False) -> d
         email = str(cfg.get("acme_email") or "").strip()
         if not host or not email:
             raise AppError("Telegram Web proxy needs a hostname and ACME email (domain pointing to the server; ports 80/443 reachable)")
+        http_port = int(cfg.get("http_port") or 80)
+        https_port = int(cfg.get("https_port") or 443)
+        conflict = _host_port_conflict(server, [http_port, https_port], WEB_CONTAINER)
+        if conflict:
+            raise AppError(conflict, 409)
         _ensure_docker(server)
         secret = str(cfg.get("secret") or "")
         carrier = str(cfg.get("carrier_mode") or "https")
-        http_port = int(cfg.get("http_port") or 80)
-        https_port = int(cfg.get("https_port") or 443)
         workers = str(cfg.get("workers") or "1")
         site_id = __import__("hashlib").sha256((host + secret).encode()).hexdigest()[:12]
         index_html = f'''<!DOCTYPE html>
@@ -719,7 +723,8 @@ fi
 if $SUDO docker ps -a --format '{{{{.Names}}}}' | grep -qx {_sh_quote(WEB_CONTAINER)}; then
   $SUDO docker rm -f {_sh_quote(WEB_CONTAINER)} >/dev/null
 fi
-$SUDO docker run -d --name {_sh_quote(WEB_CONTAINER)} --restart always \\
+$SUDO docker run -d --name {_sh_quote(WEB_CONTAINER)} --restart always \
+  --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 \\
   -p {http_port}:80/tcp -p {https_port}:443/tcp \\
   -e TPROXY_WORKERS={_sh_quote(workers)} -e SERVER_IP_ADDRESS={_sh_quote(str(server.get('ssh_host') or ''))} \\
   -v /opt/amnezia/tproxy/data:/data \\
@@ -730,6 +735,43 @@ $SUDO docker ps --filter name={_sh_quote(WEB_CONTAINER)} --format '{{{{.Names}}}
 '''
         _run_remote(server, script, timeout=180)
         return get_server_services(db_path, server_id)
+
+
+def _host_port_conflict(server: dict[str, Any], ports: list[int], ignore_container: str) -> str | None:
+    info = _probe_containers(server)
+    for container_name, container in (info.get("containers") or {}).items():
+        if container_name == ignore_container:
+            continue
+        port_text = str(container.get("ports") or "")
+        for port in ports:
+            if f":{port}->" in port_text:
+                return f"Host port {port} is already used by container '{container_name}'. Change the proxy port or move the conflicting service."
+    return None
+
+
+def service_logs(db_path: str, server_id: int, service: str) -> dict[str, Any]:
+    """Fetch recent container logs quickly without persisting them or probing all services."""
+    server = _require_server(db_path, server_id)
+    containers = {
+        "awg": str(server.get("container") or "amnezia-awg2"),
+        "xray": str(server.get("xray_container") or "amnezia-xray"),
+        "cloudflare": CF_ORIGIN_CONTAINER,
+        "dns": DNS_CONTAINER,
+        "telegram_mt": MT_CONTAINER,
+        "telegram_web": WEB_CONTAINER,
+    }
+    if service not in containers:
+        raise AppError("Unknown service", 400)
+    container = containers[service]
+    script = f"$SUDO docker logs --tail 100 {_sh_quote(container)} 2>&1 || true"
+    logs = _run_remote(server, script, timeout=20)
+    if "configured logging driver does not support reading" in logs:
+        logs = (
+            "Container logs are disabled for this container (it was created with Docker's "
+            "--log-driver=none).\nReinstall / reconfigure this service from the Services tab "
+            "to enable log capture, or check the service status/config above."
+        )
+    return {"ok": True, "service": service, "container": container, "logs": logs}
 
 
 # ---------------------------------------------------------------------------
@@ -773,6 +815,8 @@ def service_action(db_path: str, server_id: int, service: str, action: str) -> d
         if action in ("start", "stop", "restart"):
             _docker_action(server, CF_ORIGIN_CONTAINER, action)
             return {"ok": True, "service": service, "action": action, "services": get_server_services(db_path, server_id)}
+        if action == "logs":
+            return service_logs(db_path, server_id, service)
         raise AppError("Unsupported Cloudflare action")
     container = {
         "awg": str(server.get("container") or "amnezia-awg2"),
@@ -788,9 +832,7 @@ def service_action(db_path: str, server_id: int, service: str, action: str) -> d
         return {"ok": True, "service": service, "action": action, "container": container,
                 "status": out, "services": get_server_services(db_path, server_id)}
     if action == "logs":
-        script = f"$SUDO docker logs --tail 80 {_sh_quote(container)} 2>&1 || true"
-        logs = _run_remote(server, script, timeout=25)
-        return {"ok": True, "service": service, "logs": logs, "services": get_server_services(db_path, server_id)}
+        return service_logs(db_path, server_id, service)
     raise AppError("Unsupported action: " + action)
 
 
@@ -854,7 +896,10 @@ def provision_server(db_path: str, server_id: int, services: list[str] | None = 
                     continue
                 cf = _cloudflare_mod._cloudflare_internal(db_path, server_id)
                 _cloudflare_mod._cloudflare_sync_origin_from_server(server, cf)
-                if deploy_cloudflare and cf.get("worker_name") and cf.get("api_token"):
+                if deploy_cloudflare:
+                    if not cf.get("worker_name") or not cf.get("api_token"):
+                        results[svc] = {"ok": False, "error": "Cloudflare Worker name and API token are required to deploy"}
+                        continue
                     res = _cloudflare_mod.cloudflare_deploy(db_path, server_id)
                     results[svc] = {"ok": True, "message": "origin synced + Worker deployed", "worker_host": res.get("worker_host")}
                 else:

@@ -185,6 +185,26 @@ def test_service_lock_only_blocks_service_entity(app, client: TestClient, monkey
     assert not job_service.store.active_job("service", "1:awg")
 
 
+def test_service_logs_endpoint_is_fast_and_not_a_job(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr(
+        app_service_use_cases.ops,
+        "service_logs",
+        lambda db_path, server_id, service: {
+            "ok": True,
+            "service": service,
+            "container": "amnezia-xray",
+            "logs": "recent logs",
+        },
+    )
+    before = len(client.get("/api/jobs").json()["jobs"])
+    response = client.get("/api/servers/1/services/xray/logs")
+    assert response.status_code == 200
+    assert response.json()["logs"] == "recent logs"
+    assert response.json()["container"] == "amnezia-xray"
+    after = len(client.get("/api/jobs").json()["jobs"])
+    assert after == before
+
+
 def test_service_config_update_is_synchronous_and_locked(app, client: TestClient, monkeypatch) -> None:
     monkeypatch.setattr(
         app_service_use_cases.ops,

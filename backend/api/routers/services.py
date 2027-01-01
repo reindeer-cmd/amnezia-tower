@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from ...application.services import ServiceUseCases
-from ...domain.models import JobEnvelope, ServiceConfigUpdate, ServersEnvelope
+from ...domain.models import JobEnvelope, ServiceConfigUpdate, ServiceLogsEnvelope, ServersEnvelope
 from ..dependencies import get_service_use_cases
 
 router = APIRouter(prefix="/api/servers/{server_id}/services", tags=["services"])
@@ -45,6 +45,15 @@ def post_service_config(
     use_cases: ServiceUseCases = Depends(get_service_use_cases),
 ) -> dict:
     return use_cases.update_config(server_id, service, payload)
+
+
+@router.get("/{service}/logs", response_model=ServiceLogsEnvelope)
+def service_logs(
+    server_id: int,
+    service: str,
+    use_cases: ServiceUseCases = Depends(get_service_use_cases),
+) -> dict:
+    return use_cases.get_logs(server_id, service)
 
 
 @router.post("/{service}/{action}", status_code=202, response_model=JobEnvelope)

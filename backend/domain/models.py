@@ -248,6 +248,13 @@ class ServersEnvelope(ApiModel):
     services: dict[str, Any]
 
 
+class ServiceLogsEnvelope(ApiModel):
+    ok: bool
+    service: str
+    container: str = ""
+    logs: str = ""
+
+
 class RawUserListEnvelope(ApiModel):
     protocol: str
     users: list[dict[str, Any]]
@@ -311,6 +318,7 @@ __all__ = [
     "ServerEnvelope",
     "ServerDetailEnvelope",
     "ServersEnvelope",
+    "ServiceLogsEnvelope",
     "RawUserListEnvelope",
     "PanelUserListEnvelope",
     "PanelUserEnvelope",

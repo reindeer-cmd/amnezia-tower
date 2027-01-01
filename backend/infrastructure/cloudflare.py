@@ -242,11 +242,20 @@ def _cf_deploy_worker(token: str, account_id: str, worker_name: str, js: str) ->
         f"\r\n--{boundary}--\r\n".encode(),
     ]
     body = b"".join(chunks)
-    return _cf_request(
-        token, "PUT",
-        f"/accounts/{urllib.parse.quote(account_id)}/workers/scripts/{urllib.parse.quote(worker_name)}",
-        raw_data=body, content_type=f"multipart/form-data; boundary={boundary}",
-    )
+    try:
+        return _cf_request(
+            token, "PUT",
+            f"/accounts/{urllib.parse.quote(account_id)}/workers/scripts/{urllib.parse.quote(worker_name)}",
+            raw_data=body, content_type=f"multipart/form-data; boundary={boundary}",
+        )
+    except AppError as exc:
+        msg = str(exc.message or "")
+        if "access" in msg.lower() or "unauthorized" in msg.lower() or "forbidden" in msg.lower():
+            msg = (
+                f"{msg} — the Cloudflare API token needs Account → Workers Scripts → Edit "
+                "for this account; update the token in Services → Cloudflare agent."
+            )
+        raise AppError(msg, getattr(exc, "status", 502)) from exc
 
 def _cloudflare_worker_js(origin_host: str, origin_port: int, ws_path: str) -> str:
     return f'''export default {{
@@ -314,7 +323,7 @@ set -e
 mkdir -p /opt/amnezia/xray-cf
 printf '%s' '{cfg_b64}' | base64 -d > /opt/amnezia/xray-cf/server.json
 $SUDO docker rm -f amnezia-xray-cf >/dev/null 2>&1 || true
-$SUDO docker run -d --name amnezia-xray-cf --entrypoint xray --restart unless-stopped -p {port}:{port} -v /opt/amnezia/xray-cf:/xray:ro amnezia-xray run -c /xray/server.json >/dev/null
+$SUDO docker run -d --name amnezia-xray-cf --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 --entrypoint xray --restart unless-stopped -p {port}:{port} -v /opt/amnezia/xray-cf:/xray:ro amnezia-xray run -c /xray/server.json >/dev/null
 sleep 0.4
 $SUDO docker ps --filter name=amnezia-xray-cf --format '{{{{.Status}}}}' | head -1
 '''

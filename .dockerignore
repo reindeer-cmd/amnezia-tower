@@ -6,3 +6,8 @@ backend/tests
 *.db-shm
 __pycache__
 .git
+frontend/node_modules
+frontend/dist
+static
+.pytest_cache
+.python-version

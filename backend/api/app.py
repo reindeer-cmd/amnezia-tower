@@ -5,7 +5,8 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from ..container import AppContainer, build_container
@@ -83,7 +84,21 @@ def create_app(settings: Settings | None = None, *, start_workers: bool = True) 
     app.include_router(database_router.router)
     app.include_router(cloudflare_router.router)
 
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR), check_dir=False), name="static")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa_fallback(full_path: str):
+        if (
+            full_path.startswith(("api/", "static/"))
+            or full_path in ("healthz", "metrics", "openapi.json", "docs", "redoc")
+            or full_path.startswith("docs/")
+        ):
+            raise HTTPException(status_code=404, detail="not found")
+        index = STATIC_DIR / "index.html"
+        if not index.is_file():
+            raise HTTPException(status_code=503, detail="Frontend assets are not built")
+        return FileResponse(index, media_type="text/html; charset=utf-8")
+
     return app
 
 

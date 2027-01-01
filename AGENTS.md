@@ -3,8 +3,9 @@
 Amnezia Tower is a local Docker web management panel for remote self-hosted
 Amnezia servers (SSH-based). Backend is FastAPI + Pydantic v2 + SQLModel
 (SQLAlchemy) over SQLite, organized in clean layers with a
-dependency-injector container; frontend is plain ES modules. This repository
-contains the complete dashboard project and its living documentation.
+dependency-injector container; frontend is a Vue 3 + TypeScript + Vite + Pinia
+app. This repository contains the complete dashboard project and its living
+documentation.
 
 ## Mandatory workflow for every agent
 
@@ -14,7 +15,7 @@ contains the complete dashboard project and its living documentation.
    - Read every category page in `docs/` relevant to the task and any nested
      `AGENTS.md` (for example [`backend/AGENTS.md`](backend/AGENTS.md),
      [`backend/tests/AGENTS.md`](backend/tests/AGENTS.md),
-     [`static/AGENTS.md`](static/AGENTS.md)).
+     [`frontend/AGENTS.md`](frontend/AGENTS.md)).
    - Inspect the actual code and tests for the area; do not guess behavior.
 2. **Treat `docs/` as the project's working knowledge base and source of truth.**
    - `docs/` is organized by standard categories:
@@ -60,10 +61,11 @@ contains the complete dashboard project and its living documentation.
 │   ├── infrastructure/       # SQLModel ORM, SQLite, SSH/remote adapters, logging
 │   ├── container.py          # dependency-injector AppContainer
 │   └── main.py               # uvicorn entrypoint
-├── static/                   # HTML/CSS/ES modules without build step (see static/AGENTS.md)
+├── frontend/                 # Vue 3 + TypeScript + Vite + Pinia app (see frontend/AGENTS.md)
 ├── backend/tests/            # pytest suite for the whole backend (see backend/tests/AGENTS.md)
 ├── docs/                     # categorized living knowledge base (see docs/AGENTS.md)
-├── deploy.sh                 # local: docker compose up -d --build
+├── Makefile                  # start/stop/logs/build/frontend/backend/test commands
+├── deploy.sh                 # local: make start (Docker Compose)
 ├── Dockerfile / docker-compose.yml
 └── clients.json / clients.example.json
 ```
@@ -74,11 +76,19 @@ contains the complete dashboard project and its living documentation.
 # tests (run from your own virtual environment with requirements-dev.txt)
 python -m pytest
 
-# local deployment
-./deploy.sh
-docker compose up -d --build
-docker compose logs -f vpn-dashboard
-curl http://127.0.0.1:8080/healthz
+# local deployment (Docker Compose builds Vue frontend + FastAPI image)
+make start                # or ./deploy.sh
+make logs
+make health
+
+# frontend development
+make frontend-install
+make frontend-build       # writes static/ (git-ignored)
+make frontend-dev         # Vite dev server proxying /api to the backend
+
+# backend local run (from your own venv)
+make backend              # python -m backend.main
+make backend-dev          # uvicorn --reload --factory
 ```
 
 ## Core conventions
@@ -109,16 +119,19 @@ curl http://127.0.0.1:8080/healthz
   Cloudflare deploy/test actions run through `JobService`/`JobStore`
   (`backend/application/jobs.py`, `backend/infrastructure/jobs.py`) and return
   HTTP `202 {"job": ...}`. Declare all affected entity locks; claims are atomic
-  via the `job_locks` table and return `409` when any target is locked.
+  via the `job_locks` table and return `409` when any target is locked. Service
+  container logs use the synchronous `GET .../logs` endpoint and are never
+  stored in jobs/DB.
 - **Logging:** use `logging.getLogger("amnezia.<area>")`. Logging is configured
   in `backend/infrastructure/logging.py` with console + rotating file handlers.
   `LOG_LEVEL`, `LOG_DIR`, `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT` come
   from `backend/infrastructure/config.py`. Never log passwords, tokens, or
   private keys.
-- **Frontend:** Native ES modules loaded by `static/index.html`; no bundler.
-  Use `api()`, `esc()`, `showToast()`, existing state/helpers, and job/lock
-  helpers (`refreshJobs`, `waitForJob`, `activeJobFor`). Job responses include
-  `locks`; `activeJobFor` checks all locks. Escape all dynamic HTML.
+- **Frontend:** Vue 3 + TypeScript + Vite + Pinia + Vue Router under
+  `frontend/`, built into git-ignored `static/` (Docker builds it in a
+  multi-stage Dockerfile). Keep layers (`domain`, `infrastructure`,
+  `application/stores`, `presentation`) clean, use minimal inline `AppIcon`
+  icons, support light/dark theme, and use the jobs store for jobs/locks.
 - **Server operations:** Use existing SSH helpers in
   `backend/infrastructure/core.py` and preserve idempotent behavior. Never touch
   remote raw server users from panel user enforcement; the enforcer only manages

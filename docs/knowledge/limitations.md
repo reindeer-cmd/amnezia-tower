@@ -33,12 +33,19 @@
 ## Protocols and services
 
 - Telegram Web proxy/TProxy requires a hostname + ACME email and ports 80/443;
-  port 443 conflicts with direct Xray unless fronted/routed differently.
+  port 443 conflicts with direct Xray unless fronted/routed differently. The UI
+  and backend reject host-port conflicts with a clear error before installing.
+- Existing containers created by older installs with Docker
+  `--log-driver=none` cannot return `docker logs`; the UI shows a friendly
+  prompt to reinstall/reconfigure that service. New installs use rotated
+  `json-file` logs.
 - MTProxy defaults to port 8443 because Xray uses 443.
 - Cloudflare origin leg (`amnezia-xray-cf` port 8080) is plain WebSocket unless
   an origin TLS/domain setup is added; client→Cloudflare is TLS.
 - Cloudflare API deploy requires a token with Account → Workers Scripts → Edit
   and account access; otherwise deploy manually or use a correctly scoped token.
+  Errors from the current token (`No access to the specified resource`) are
+  surfaced with this scope hint; a newly scoped token is required to deploy.
 - Cloudflare Worker `/health` success does not by itself prove WebSocket/Xray
   data flow; test the actual WS path.
 - Deleting a server from the tower does not uninstall remote containers,
@@ -65,6 +72,9 @@
 - The FastAPI app is designed to run as a **single uvicorn worker**: background
   workers and the job executor are in-process (`JOB_WORKERS` threads). Running
   multiple uvicorn workers would duplicate collectors/tracker/quota loops.
+- The Vue frontend is compiled into git-ignored `static/`; the Docker image
+  builds it automatically, but local non-Docker runs need `make frontend-build`
+  (or `make frontend-dev`) first.
 - Logging writes to stdout and a rotating file. If the log path cannot be
   created (permissions/disk), the app falls back to stdout logging with a
   warning; check `LOG_FILE`/`LOG_DIR` and Docker volume permissions.

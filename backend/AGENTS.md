@@ -53,7 +53,8 @@
     `TOWER_SCHEMA_VERSION`; add idempotent migrations in `orm.py`.
   - `awg.py`, `xray.py`: protocol probes/install/raw user CRUD/config generation.
   - `servers.py`: server CRUD/detail, raw user dispatch, remote monitor.
-  - `services.py`: per-server service status/actions and provisioning.
+  - `services.py`: per-server service status/actions, fast `service_logs()` (no DB persistence),
+    Telegram Web port-conflict validation and provisioning.
   - `cloudflare.py`: per-server/global Cloudflare settings, Worker JS/deploy/test,
     Xray WS origin sync.
   - `panel_users.py`: unified panel users, assignments, sync/config job runners,

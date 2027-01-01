@@ -45,9 +45,11 @@ disabled, direct REALITY configs are used.
 
 To deploy the Worker via API the token needs Account → **Workers Scripts →
 Edit** scoped to the target account (plus account read/list access if account
-ID is resolved). If deploy returns `No access to the specified resource`,
-the token lacks account/Worker access; create a properly scoped token or deploy
-the generated Worker code manually in Cloudflare.
+ID is resolved). If deploy returns `No access to the specified resource`, the
+token lacks account/Worker access; the backend now appends this scope hint to
+the error and the Vue UI surfaces it in both Services → Cloudflare agent and the
+server Settings → Cloudflare Worker card (with direct Deploy/Test buttons).
+Update the token or deploy the generated Worker code manually in Cloudflare.
 
 ## Origin and transport notes
 

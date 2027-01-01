@@ -12,7 +12,7 @@ from .jobs import JobService
 _SERVICE_ACTIONS = {
     "awg": {"install", "configure", "apply", "reinstall", "start", "stop", "restart", "logs"},
     "xray": {"install", "configure", "apply", "reinstall", "start", "stop", "restart", "logs"},
-    "cloudflare": {"install", "configure", "apply", "reinstall", "start", "stop", "restart", "deploy", "test"},
+    "cloudflare": {"install", "configure", "apply", "reinstall", "start", "stop", "restart", "deploy", "test", "logs"},
     "dns": {"install", "configure", "apply", "reinstall", "start", "stop", "restart", "logs"},
     "telegram_mt": {"install", "configure", "apply", "reinstall", "start", "stop", "restart", "logs"},
     "telegram_web": {"install", "configure", "apply", "reinstall", "start", "stop", "restart", "logs"},
@@ -40,6 +40,11 @@ class ServiceUseCases:
             "config": config,
             "services": ops.get_server_services(self.db_path, int(server_id)),
         }
+
+    def get_logs(self, server_id: int, service: str) -> dict[str, Any]:
+        if service not in ops.SERVICE_ORDER:
+            raise AppError("Unknown service", 400)
+        return ops.service_logs(self.db_path, int(server_id), service)
 
     def update_config(
         self, server_id: int, service: str, payload: ServiceConfigUpdate

@@ -251,7 +251,7 @@ rm -rf "$BUILD_DIR"
 if $SUDO docker ps -a --format '{{{{.Names}}}}' | grep -qx "$C_NAME"; then
   $SUDO docker rm -f "$C_NAME" >/dev/null
 fi
-$SUDO docker run -d --log-driver none --restart always --privileged \
+$SUDO docker run -d --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 --restart always --privileged \
   --cap-add=NET_ADMIN --cap-add=SYS_MODULE \
   -p {port}:{port}/udp -v /lib/modules:/lib/modules \
   --sysctl net.ipv4.conf.all.src_valid_mark=1 \

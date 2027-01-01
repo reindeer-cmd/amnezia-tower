@@ -1,3 +1,15 @@
+FROM debian:bookworm-slim AS frontend-builder
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends nodejs npm ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build/frontend
+COPY frontend/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM debian:bookworm-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -23,7 +35,7 @@ RUN /opt/venv/bin/pip install --no-cache-dir --upgrade pip && \
 
 COPY clients.json ./
 COPY backend ./backend
-COPY static ./static
+COPY --from=frontend-builder /build/static ./static
 
 RUN mkdir -p /data /data/logs
 

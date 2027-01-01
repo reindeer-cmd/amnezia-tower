@@ -60,8 +60,16 @@ Service config/actions:
   locally and check server/service locks first).
 - `POST /api/servers/{id}/services/{service}/{action}` — background job with
   actions such as `install`, `configure`, `apply`, `reinstall`, `start`, `stop`,
-  `restart`, `logs`; Cloudflare adds `deploy` and `test`. Jobs hold both the
-  server and service locks.
+  `restart`; Cloudflare adds `deploy` and `test`. Jobs hold both the server and
+  service locks.
+- `GET /api/servers/{id}/services/{service}/logs` — fast synchronous container
+  logs. The UI fetches logs directly (auto-refreshing while open), clears them on
+  service switch/unmount, and never stores them in jobs/DB. Containers
+  created by current installers use rotated `json-file` logs; older containers
+  created with `--log-driver=none` show a prompt to reinstall to enable logs.
+- Telegram Web proxy forms are saved automatically before install; hostname +
+  ACME email are required and host-port conflicts (for example Xray on 443) are
+  rejected with a clear error.
 
 ### Fresh-server provisioning
 

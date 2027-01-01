@@ -79,25 +79,42 @@ override providers on the container.
     SSH and stores per-server history.
   - **Panel-user quota worker** (default every 60s): reconciles panel-user
     blocked/allowed state via `PanelUserUseCases`/`JobService`.
-- **Frontend:** FastAPI serves `static/index.html`, ES modules under
-  `static/js/`, `static/app.js` (activity view), and CSS.
+- **Frontend:** FastAPI serves the Vite-built Vue application from `static/`
+  (`index.html`, hashed JS/CSS assets) with SPA history fallback for non-API
+  paths.
 
-### Frontend modules
+### Frontend (`frontend/`)
 
-Plain HTML/CSS/ES modules, no build step:
+Vue 3 + TypeScript + Vite + Pinia + Vue Router, built into the git-ignored
+`static/` directory. The Docker image builds it in a multi-stage frontend stage
+(`npm ci && npm run build`) and copies the output into `/app/static`.
 
-| File | Area |
+| Path | Responsibility |
 |---|---|
-| `js/main.js` | App initialization, job-finished refresh hooks |
-| `js/state.js` | Shared in-memory UI state/helpers |
-| `js/api.js` | Fetch wrapper, escaping, toast, badges, downloads |
-| `js/workspace.js` | Sidebar view switching, server workspace dashboard/settings, history rendering |
-| `js/servers.js` | Server list/cards, add/edit server modal (waits for create/update jobs), provisioning |
-| `js/services.js` | Per-service tab view, config forms, service actions/logs |
-| `js/users.js` | Raw server AWG/Xray users/config modal |
-| `js/panel-users.js` | Unified panel users list/modal/config/delete |
-| `js/jobs.js` | Jobs polling, tray, modal, lock lookup (checks all job `locks`) |
-| `js/database.js` | Tower DB info/export/import card |
+| `src/domain/` | Typed API/domain models, formatting helpers, constants (framework-free) |
+| `src/infrastructure/api.ts` | Typed fetch client, job/endpoint helpers, downloads/copy |
+| `src/application/stores/` | Pinia stores/use cases: `activity`, `jobs`, `servers`, `database`, `panelUsers`, `workspace`, `ui` (theme/toasts/config modal) |
+| `src/presentation/views/` | `ActivityView`, `ServersView`, `PanelUsersView`, `ServerWorkspaceView` |
+| `src/presentation/components/` | App shell pieces, `ServerModal`, `ConfigModal`, `JobsTray`, `LineChart`, `Sparkline`, `ServerDashboard`, `ServerServices`, `ServerUsers`, `ServerSettings`, `BaseModal`, `ToastHost`, `AppIcon` |
+| `src/styles/` | Base styles + light/dark theme variables (`[data-theme]`) |
+| `src/router.ts` / `src/main.ts` | History routes and app bootstrap |
+
+UI behavior:
+
+- Light/dark theme toggle persisted in `localStorage`; minimal inline SVG icons
+  via `AppIcon`; responsive sidebar/workspace layouts.
+- Tower database card uses aligned stat/action columns on the Servers page;
+  server dashboard KPIs (4-column grid), history metrics and charts align in
+  consistent grids.
+- Background jobs tray/modal polls `/api/jobs`; `activeJobFor` checks every lock
+  in a job's `locks` array. Job waits are used for server/service/user/config/
+  DB/Cloudflare actions.
+- Service logs use the synchronous `GET .../logs` endpoint: they load quickly,
+  auto-refresh while the log panel is open, are cleared on service switch/unmount
+  and are never persisted in jobs or SQLite.
+- Service forms auto-save pending Cloudflare/Telegram MT/Telegram Web settings
+  before install/deploy/test actions; Telegram Web validates hostname + ACME
+  email and surfaces port conflicts (e.g. Xray on 443) inline.
 
 ## Data flow
 

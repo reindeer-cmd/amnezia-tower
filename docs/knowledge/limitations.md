@@ -1,0 +1,64 @@
+# Known limitations
+
+## Tracking and history
+
+- Per-server history is collected by the tower panel itself. There is no remote
+  persistent tracker service, so samples exist only while the tower is running
+  and can reach the server.
+- Server history retention is `RETENTION_DAYS` (default 30 days); samples are
+  downsampled for API responses by range.
+- Legacy activity overview (`/api/overview`, `/metrics`) only monitors the
+  first configured server, while the per-server tracker covers all servers.
+
+## Panel users and enforcement
+
+- AWG usage is read from peer counters. **Xray per-user traffic accounting is
+  not implemented**, so Xray-only users cannot be blocked by data limit.
+- Speed limits are stored/displayed policy only: no AWG `tc` shaping or Xray
+  per-user rate limiting is applied.
+- Offline server-side enforcement covers AWG/Xray accounts listed in
+  `/opt/amnezia-tower/users.json`; it does not manage raw server users or revoke
+  shared Telegram proxy links.
+- Expiry/data limit/disabled enforcement uses the server clock and the last
+  policy pushed by the tower. Changes not yet synced cannot be enforced while
+  the tower is offline.
+- Blocking removes the server account; when re-enabled, the same AWG keys/Xray
+  UUID are restored from policy credentials if the account was blocked by the
+  offline enforcer, while a tower sync flow may generate new credentials after
+  an active block/delete cycle depending on how it was blocked.
+- Re-enabled users may need a fresh config if keys/UUID changed.
+- Panel-user quota reconciliation in the tower runs every 60s; server enforcer
+  runs every 30s.
+
+## Protocols and services
+
+- Telegram Web proxy/TProxy requires a hostname + ACME email and ports 80/443;
+  port 443 conflicts with direct Xray unless fronted/routed differently.
+- MTProxy defaults to port 8443 because Xray uses 443.
+- Cloudflare origin leg (`amnezia-xray-cf` port 8080) is plain WebSocket unless
+  an origin TLS/domain setup is added; client→Cloudflare is TLS.
+- Cloudflare API deploy requires a token with Account → Workers Scripts → Edit
+  and account access; otherwise deploy manually or use a correctly scoped token.
+- Cloudflare Worker `/health` success does not by itself prove WebSocket/Xray
+  data flow; test the actual WS path.
+- Deleting a server from the tower does not uninstall remote containers,
+  services, or the `/opt/amnezia-tower` enforcer files.
+
+## Network/path issues
+
+- Some client network paths limit UDP flows to ~6 packets, breaking direct
+  AmneziaWG data; use Xray/TCP or the port-hopping relay documented under
+  `troubleshooting/`.
+- Some paths also throttle large TCP/TLS uploads to a specific VPS IP outside
+  SSH; validate upload behavior before choosing direct vs CDN-fronted Xray.
+
+## Database
+
+- Import rejects foreign SQLite files and tower DBs with schema version lower
+  than the running panel. A newer-version DB is accepted and its version is
+  preserved; very new unknown tables/features may not be understood by older
+  code.
+- Export/import moves the whole tower DB including credentials — secure the
+  exported file.
+- Database import requires no other active background jobs and reloads UI state
+  after completion.

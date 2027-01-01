@@ -1,0 +1,96 @@
+# Server management
+
+Servers are managed from **All servers** and the per-server workspace sidebar.
+
+## Add and configure a server
+
+Required fields:
+
+- Name
+- SSH host, port (default 22), user (usually `root`), password
+- AWG container name (default `amnezia-awg2`)
+- Xray container name (default `amnezia-xray`)
+- Client endpoint overrides (optional host/port for generated configs, useful
+  for port-hopping relays or NAT)
+- Client DNS (default `1.1.1.1, 8.8.8.8`)
+
+Saving tests SSH connectivity first, then probes the server. Editing a server
+runs as a background job and locks the server target. The SSH password is kept
+in the local SQLite DB and never returned by the API.
+
+## Probe and server workspace
+
+`POST /api/servers/{id}/probe` or the workspace Refresh action re-reads:
+
+- Docker/container status
+- AWG config, port, public key, subnet, users, `clientsTable`
+- Xray `server.json`, `clientsTable`, keys, users
+- Service container statuses
+
+Workspace tabs:
+
+- **Dashboard** — summary cards, service shortcuts, and per-server history.
+- **Services** — one selected service at a time with its config, status,
+  actions, links, and logs.
+- **Users & Configs** — native server AWG/Xray users and configs (separate from
+  unified panel users).
+- **Settings** — server connection details, edit/delete, provisioning choices.
+
+## Services
+
+Supported per-server services (`service` IDs):
+
+| ID | Container | Purpose |
+|---|---|---|
+| `awg` | server `container` (default `amnezia-awg2`) | AmneziaWG VPN |
+| `xray` | server `xray_container` (default `amnezia-xray`) | Xray VLESS + REALITY/WS |
+| `cloudflare` | `amnezia-xray-cf` | Xray WebSocket origin for Cloudflare Worker |
+| `dns` | `amnezia-dns` | Amnezia DNS container |
+| `telegram_mt` | `amnezia-mtproxy` | Telegram MTProxy |
+| `telegram_web` | `amnezia-tproxy` | Telegram Web proxy (requires hostname + ACME email + ports 80/443) |
+
+Service config/actions:
+
+- `GET /api/servers/{id}/services` — all service statuses/configs.
+- `GET|PATCH|POST /api/servers/{id}/services/{service}` — read/update service
+  config (config updates are stored locally and lock server/service targets).
+- `POST /api/servers/{id}/services/{service}/{action}` — background job with
+  actions such as `install`, `configure`, `apply`, `reinstall`, `start`, `stop`,
+  `restart`, `logs`; Cloudflare adds `deploy` and `test`.
+
+### Fresh-server provisioning
+
+`POST /api/servers/{id}/provision` with:
+
+```json
+{
+  "services": ["awg", "xray", "dns", "telegram_mt", "cloudflare"],
+  "deploy_cloudflare": false
+}
+```
+
+Provisioning installs missing Docker if needed, sets IP forwarding, installs
+selected services, syncs Cloudflare origin if selected, installs/pushes the
+offline user policy enforcer, and refreshes service state. TProxy/Web proxy is
+skipped until a hostname and ACME email are configured.
+
+## Per-server tracking and history
+
+A background tower thread polls every configured server over SSH in parallel
+(default `TRACKER_INTERVAL=60` seconds). It collects host/OS/uptime/load/CPU/
+memory/disk/network counters, Docker and service states, AWG peer/TX/RX
+summary, Xray client count, and enforcer state.
+
+- Samples are stored in `server_history` and retained per `RETENTION_DAYS`.
+- `GET /api/servers/{id}/history?range=1h|6h|24h|7d|30d` returns the latest
+  snapshot plus a downsampled series.
+- Server cards/sidebar show tracker reachability (`last_seen`).
+- History exists only for times the tower panel itself is running and able to
+  reach the server; there is no remote collector service.
+
+## Delete server
+
+Deleting removes the server and its managed clients/history from the local
+tower DB. It does **not** stop/remove remote VPN containers, services, or the
+remote `/opt/amnezia-tower/` policy/enforcer files; clean those up on the server
+manually if the server is being decommissioned.

@@ -1,0 +1,80 @@
+# Configuration
+
+## Environment variables
+
+Defaults are defined in `app.py`; `docker-compose.yml` passes the common ones.
+Set secrets through environment/compose overrides, never commit them.
+
+| Variable | Default | Description |
+|---|---|---|
+| `DASHBOARD_HOST` | `0.0.0.0` | HTTP bind address inside container |
+| `DASHBOARD_PORT` | `8080` | HTTP port |
+| `DASHBOARD_DB` | `/data/activity.db` | SQLite database path |
+| `AWG_CONTAINERS` | `amnezia-awg2` | Comma-separated AWG container names for local/Docker monitoring fallback |
+| `AWG_DUMP_COMMAND` | unset | Optional local shell command printing `awg show all dump` |
+| `AWG_CLIENTS_COMMAND` | unset | Optional command printing Amnezia `clientsTable` JSON |
+| `AWG_CLIENTS_PATH` | derived | Override in-container `clientsTable` path for local Docker mode |
+| `CLIENTS_FILE` | `/app/clients.json` in container | Manual alias overrides JSON |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | Local Docker API socket for non-SSH monitoring fallback |
+| `SCRAPE_INTERVAL` | `20` | Seconds between legacy AWG activity scrapes (min 5) |
+| `TRACKER_INTERVAL` | `60` | Seconds between per-server tracker collections (min 15) |
+| `ONLINE_WINDOW` | `300` | Seconds after last handshake/traffic to count a peer online |
+| `RETENTION_DAYS` | `30` | Retention for activity history and `server_history` |
+| `SERVER_NAME` | hostname | Display name / metric label |
+| `DASHBOARD_USER` | `admin` | HTTP Basic auth username |
+| `DASHBOARD_PASSWORD` | empty | Enable HTTP Basic auth when non-empty |
+| `LOG_LEVEL` | `INFO` | Python logging level |
+
+### `clients.json`
+
+Optional manual peer aliases (highest priority over server `clientsTable`):
+
+```json
+{
+  "clients": [
+    {"name": "Laptop", "public_key": "first-8-or-more-characters"},
+    {"name": "Phone", "allowed_ip": "10.8.1.2"}
+  ]
+}
+```
+
+## Server fields
+
+Per-server settings are stored in SQLite and edited via the server modal:
+
+- SSH host/port/user/password
+- AWG container (default `amnezia-awg2`)
+- Xray container (default `amnezia-xray`)
+- Client endpoint override host/port (AWG and Xray separately) — used in
+  generated configs/QRs (relay/NAT scenarios)
+- Client DNS (default `1.1.1.1, 8.8.8.8`)
+- Detected port/public key/subnet/tracker status (read/probe results)
+
+Service-specific settings (Cloudflare, Telegram, DNS) live in
+`server_services.config_json` and are edited in the Services tab.
+
+## Server-side enforcer files
+
+Installed on each managed server when policies are pushed/provisioned:
+
+| Path | Purpose |
+|---|---|
+| `/opt/amnezia-tower/user-enforcer.py` | Standalone stdlib policy enforcer |
+| `/opt/amnezia-tower/users.json` | Policy snapshot (`0600`) |
+| `/opt/amnezia-tower/enforcer-state.json` | Local enforcement state (`0600`) |
+| `/opt/amnezia-tower/enforcer.lock` | Prevent overlapping runs |
+| `/etc/systemd/system/amnezia-tower-enforcer.service` | Oneshot service |
+| `/etc/systemd/system/amnezia-tower-enforcer.timer` | 30s timer (cron fallback `/etc/cron.d/amnezia-tower-enforcer` when systemd is unavailable) |
+
+## Ports and containers (defaults)
+
+| Component | Container | Default port/protocol |
+|---|---|---|
+| AmneziaWG | `amnezia-awg2` (configurable) | UDP `37699` (server-config dependent) |
+| Xray VLESS/REALITY | `amnezia-xray` (configurable) | TCP/UDP `443` |
+| Cloudflare Xray origin | `amnezia-xray-cf` | TCP `8080` HTTP WebSocket |
+| Amnezia DNS | `amnezia-dns` | internal `172.29.172.254` / Docker network |
+| Telegram MTProxy | `amnezia-mtproxy` | TCP `8443` standard (443 is used by Xray) |
+| Telegram Web proxy | `amnezia-tproxy` | TCP `80`/`443` when hostname + ACME configured |
+
+See [protocols](protocols.md) and [API](api.md).

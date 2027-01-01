@@ -346,6 +346,7 @@ def _sync_job_runner(db_path: str, user_id: int, action: str):
                         _remove_account(db_path, int(row["server_id"]), row["service"], cred)
                     except Exception as exc:  # noqa: BLE001
                         errors.append(f"{row['service']}@{row['server_id']}: {exc}")
+                        ctx.log(f"Failed removing {row['service']} on server {row['server_id']}: {exc}", level="error")
                 if cred:
                     cred.update({"active": False, "status": "deleted"})
                     cred.pop("client_id", None)
@@ -364,6 +365,7 @@ def _sync_job_runner(db_path: str, user_id: int, action: str):
                 for sid, r in sync["results"].items():
                     if not r.get("ok"):
                         errors.append(f"policy@{sid}: {r.get('error') or 'failed'}")
+                        ctx.log(f"Policy sync failed on server {sid}: {r.get('error') or 'failed'}", level="error")
             if errors:
                 raise AppError("Delete completed with errors: " + "; ".join(errors))
             return {"deleted": True, "user_id": user_id}
@@ -388,6 +390,7 @@ def _sync_job_runner(db_path: str, user_id: int, action: str):
                         _remove_account(db_path, sid, svc, cred)
                     except Exception as exc:  # noqa: BLE001
                         errors.append(f"{svc}@{sid}: {exc}")
+                        ctx.log(f"Failed blocking {svc} on server {sid}: {exc}", level="error")
                 cred.update({"active": False, "status": "blocked", "blocked_reason": block})
                 cred.pop("client_id", None)
                 cred.pop("allowed_ip", None)
@@ -404,6 +407,7 @@ def _sync_job_runner(db_path: str, user_id: int, action: str):
                     cred.update({"active": False, "status": "error", "error": str(exc)})
                     _save_credential(db_path, user_id, sid, svc, cred)
                     errors.append(f"{svc}@{sid}: {exc}")
+                    ctx.log(f"Failed provisioning {svc} on server {sid}: {exc}", level="error")
         policy_sids = sorted({int(a["server_id"]) for a in rows if a["service"] in ("awg", "xray")})
         if policy_sids:
             ctx.update(92, "Pushing offline user policy to servers…")
@@ -412,8 +416,10 @@ def _sync_job_runner(db_path: str, user_id: int, action: str):
                 for sid, r in sync["results"].items():
                     if not r.get("ok"):
                         errors.append(f"policy@{sid}: {r.get('error') or 'failed'}")
+                        ctx.log(f"Policy sync failed on server {sid}: {r.get('error') or 'failed'}", level="error")
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"policy push: {exc}")
+                ctx.log(f"Policy push failed: {exc}", level="error")
         if errors:
             raise AppError("User sync completed with errors: " + "; ".join(errors))
         return {"user": get_panel_user(db_path, user_id), "blocked": block}

@@ -2,11 +2,17 @@
 import { onBeforeUnmount, onMounted, watch } from "vue";
 import AppIcon from "./AppIcon.vue";
 
-const props = withDefaults(defineProps<{ open: boolean; title: string; wide?: boolean }>(), { wide: false });
+const props = withDefaults(
+  defineProps<{ open: boolean; title: string; wide?: boolean; closable?: boolean }>(),
+  { wide: false, closable: true },
+);
 const emit = defineEmits<{ close: [] }>();
 
 function onKey(event: KeyboardEvent) {
-  if (event.key === "Escape" && props.open) emit("close");
+  if (event.key === "Escape" && props.open && props.closable) emit("close");
+}
+function onBackdrop() {
+  if (props.closable) emit("close");
 }
 
 watch(
@@ -25,11 +31,11 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="modal-backdrop" @click.self="emit('close')">
+    <div v-if="open" class="modal-backdrop" @click.self="onBackdrop">
       <section class="modal-card" :class="{ 'modal-wide': wide }" role="dialog" aria-modal="true" :aria-label="title">
         <header class="modal-head">
           <h3>{{ title }}</h3>
-          <button type="button" class="icon-btn" aria-label="Close" @click="emit('close')">
+          <button type="button" class="icon-btn" :disabled="!closable" aria-label="Close" @click="onBackdrop">
             <AppIcon name="x" :size="18" />
           </button>
         </header>

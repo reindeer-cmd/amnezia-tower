@@ -211,17 +211,22 @@ def save_import_candidate(data: bytes) -> str:
     return path
 
 
-def inject_import_job(candidate_path: str, job: dict[str, Any]) -> None:
-    """Embed the running import job (and its locks) in the snapshot.
+def inject_import_job(
+    candidate_path: str,
+    job: dict[str, Any],
+    logs: list[dict[str, Any]] | None = None,
+) -> None:
+    """Embed the running import job (and its locks/logs) in the snapshot.
 
-    This keeps ``GET /api/jobs/{id}`` available throughout the import instead of
-    disappearing while the live database is replaced, and ensures PostgreSQL
-    sequences see the explicit job id.
+    This keeps ``GET /api/jobs/{id}`` and its history available throughout the
+    import instead of disappearing while the live database is replaced, and
+    ensures PostgreSQL sequences see the explicit job id.
     """
     job_id = int(job["id"])
     now = int(time.time())
     with orm.session_scope(candidate_path) as session:
         session.execute(delete(orm.JobLock))
+        session.execute(delete(orm.JobLog).where(orm.JobLog.job_id == job_id))
         row = session.get(orm.Job, job_id)
         if row is None:
             row = orm.Job(id=job_id)
@@ -238,6 +243,22 @@ def inject_import_job(candidate_path: str, job: dict[str, Any]) -> None:
         row.created_at = int(job.get("created_at") or now)
         row.started_at = job.get("started_at") or now
         row.finished_at = None
+        for entry in logs or []:
+            session.add(orm.JobLog(
+                job_id=job_id,
+                ts=int(entry.get("ts") or now),
+                level=str(entry.get("level") or "info"),
+                progress=entry.get("progress"),
+                message=str(entry.get("message") or ""),
+            ))
+        if not logs:
+            session.add(orm.JobLog(
+                job_id=job_id,
+                ts=now,
+                level="info",
+                progress=int(row.progress),
+                message=row.message,
+            ))
         locks = job.get("locks") or [
             {"target_type": row.target_type, "target_key": row.target_key}
         ]

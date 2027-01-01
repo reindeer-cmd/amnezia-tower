@@ -62,8 +62,19 @@ class ServerUseCases:
         data = payload.model_dump()
 
         def runner(ctx: JobContext) -> dict[str, Any]:
+            target = f"{data['ssh_user']}@{data['ssh_host']}:{data['ssh_port']}"
+            auth = "local SSH key" if data.get("ssh_auth") == "key" else "password"
+            ctx.log(f"Target {target} — authentication: {auth}")
             ctx.update(10, "Testing SSH connection and creating server…")
             result = ops.create_server(self.db_path, data)
+            server = result.get("server") or {}
+            probe = result.get("probe") or {}
+            if server.get("id") is not None:
+                ctx.log(f"Server saved with id #{server['id']}", level="success")
+            if probe.get("ok") is False:
+                ctx.log(f"Initial probe failed: {probe.get('error') or 'unknown error'}", level="warn")
+            else:
+                ctx.log("Initial probe completed successfully", level="success")
             ctx.update(90, "Server created and probed")
             return result
 
@@ -82,6 +93,7 @@ class ServerUseCases:
         def runner(ctx: JobContext) -> dict[str, Any]:
             ctx.update(15, "Testing SSH connection and saving server…")
             server = ops.update_server(self.db_path, int(server_id), data)
+            ctx.log(f"Server #{server_id} settings saved and connection verified", level="success")
             ctx.update(90, "Server updated")
             return {"server": server}
 
@@ -98,6 +110,7 @@ class ServerUseCases:
         def runner(ctx: JobContext) -> dict[str, Any]:
             ctx.update(20, "Deleting server from panel…")
             ops.delete_server(self.db_path, int(server_id))
+            ctx.log("Server removed from tower database (remote server untouched)", level="success")
             ctx.update(90, "Server deleted")
             return {"ok": True}
 
@@ -114,6 +127,11 @@ class ServerUseCases:
         def runner(ctx: JobContext) -> dict[str, Any]:
             ctx.update(15, "Probing server over SSH…")
             detail = ops.server_detail(self.db_path, int(server_id))
+            ctx.log(
+                f"Probe complete: AWG status={detail.get('status') or 'unknown'}, "
+                f"xray={'ok' if (detail.get('xray') or {}).get('ok') else 'unavailable'}",
+                level="success",
+            )
             ctx.update(90, "Server probed")
             return {"detail": detail}
 
@@ -154,13 +172,27 @@ class ServerUseCases:
         deploy = bool(payload.deploy_cloudflare)
 
         def runner(ctx: JobContext) -> dict[str, Any]:
-            return service_ops.provision_server(
+            ctx.log(
+                "Provisioning services: " + ", ".join(svc_list or ["awg", "xray", "dns", "telegram_mt", "cloudflare"])
+            )
+            result = service_ops.provision_server(
                 self.db_path,
                 int(server_id),
                 svc_list,
                 deploy_cloudflare=deploy,
                 progress=ctx.update,
             )
+            for name, info in (result.get("results") or {}).items():
+                if not isinstance(info, dict):
+                    continue
+                if info.get("ok"):
+                    ctx.log(f"{name}: {info.get('message') or 'ok'}", level="success")
+                elif info.get("skipped"):
+                    ctx.log(f"{name}: skipped — {info.get('message') or 'not configured'}", level="warn")
+                else:
+                    ctx.log(f"{name}: failed — {info.get('error') or info.get('message') or 'unknown error'}", level="error")
+            ctx.update(98, "Provisioning complete" if result.get("ok") else "Provisioning finished with issues")
+            return result
 
         return self._submit(
             kind="server",

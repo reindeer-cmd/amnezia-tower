@@ -92,6 +92,14 @@ def test_run_ssh_uses_password_or_local_key_auth(monkeypatch) -> None:
     assert "SSHPASS" not in env
 
 
+def test_awg_start_uses_go_userspace_and_private_permissions() -> None:
+    template = awg.INSTALL_START_TEMPLATE
+    assert "WG_PROCESS_FOREGROUND=1" in template
+    assert "WG_QUICK_USERSPACE_IMPLEMENTATION=amneziawg-go" in template
+    assert "chmod 700 /opt/amnezia/awg" in template
+    assert "chmod 600 /opt/amnezia/awg/awg0.conf" in template
+
+
 def test_parse_render_roundtrip() -> None:
     cfg = """[Interface]
 PrivateKey = abc
@@ -229,6 +237,97 @@ def test_xray_config_and_links() -> None:
     assert last["outbounds"][0]["settings"]["vnext"][0]["users"][0]["id"] == "11111111-2222-3333-4444-555555555555"
     chunks = [compressed[i:i + core.QR_CHUNK_SIZE] for i in range(0, len(compressed), core.QR_CHUNK_SIZE)]
     assert len(cfg["qr_svgs"]) == len(chunks)
+
+
+def test_xray_config_modes_and_preserved_clients() -> None:
+    cfg = xray.normalize_xray_config({})
+    assert cfg["transport"] == "raw"
+    assert cfg["security"] == "reality"
+    assert cfg["flow"] == "xtls-rprx-vision"
+    assert cfg["port"] == 443
+    assert cfg["xhttp_mode"] == "stream-one"
+
+    keys = {
+        "uuid": "uuid-1",
+        "private_key": "priv",
+        "public_key": "pub",
+        "short_id": "abcd1234",
+        "tls_fingerprint": "",
+    }
+    existing = {
+        "inbounds": [{
+            "protocol": "vless",
+            "settings": {"clients": [{"id": "uuid-1"}, {"id": "uuid-2", "flow": "old"}]},
+        }]
+    }
+    server_cfg = xray.build_xray_server_config(cfg, keys, existing)
+    ib = server_cfg["inbounds"][0]
+    assert ib["port"] == 443
+    assert ib["streamSettings"]["network"] == "tcp"
+    assert ib["streamSettings"]["security"] == "reality"
+    assert ib["streamSettings"]["realitySettings"]["dest"] == "dl.google.com:443"
+    assert ib["streamSettings"]["realitySettings"]["privateKey"] == "priv"
+    clients = ib["settings"]["clients"]
+    assert [c["id"] for c in clients] == ["uuid-1", "uuid-2"]
+    assert all(c["flow"] == "xtls-rprx-vision" for c in clients)
+
+    xhttp_cfg = xray.normalize_xray_config(
+        {
+            "transport": "xhttp",
+            "security": "none",
+            "port": 8443,
+            "sni": "www.example.com",
+            "fingerprint": "chrome",
+            "xhttp_mode": "packet-up",
+            "xhttp_host": "cdn.example.com",
+            "xhttp_path": "ws",
+        }
+    )
+    assert xhttp_cfg["flow"] == ""
+    xhttp_server = xray.build_xray_server_config(xhttp_cfg, keys, existing)
+    stream = xhttp_server["inbounds"][0]["streamSettings"]
+    assert stream["network"] == "xhttp"
+    assert stream["security"] == "none"
+    assert stream["xhttpSettings"]["mode"] == "packet-up"
+    assert stream["xhttpSettings"]["host"] == "cdn.example.com"
+    assert stream["xhttpSettings"]["path"] == "/ws"
+
+    server = {
+        "name": "Test", "ssh_host": "203.0.113.1",
+        "xray_container": "amnezia-xray", "client_dns": "1.1.1.1, 8.8.8.8",
+    }
+    state = {
+        "ok": True, "port": 8443, "endpoint_host": "203.0.113.1", "endpoint_port": 8443,
+        "server_public_key": "", "short_id": "abcd1234", "sni": "www.example.com",
+        "flow": "", "fingerprint": "firefox", "security": "none", "network": "xhttp",
+        "transport": "xhttp", "alpn": "h2", "xhttp_mode": "packet-up",
+        "xhttp_host": "cdn.example.com", "xhttp_path": "/ws",
+        "xhttp_disable_grpc": True, "xhttp_disable_sse": True,
+    }
+    client = xray._xray_client_config(
+        server, state, "uuid-1", "alice", service_cfg=xhttp_cfg
+    )
+    native = json.loads(client["native_config"])
+    client_stream = native["outbounds"][0]["streamSettings"]
+    assert client_stream["network"] == "xhttp"
+    assert client_stream["security"] == "none"
+    assert client_stream["xhttpSettings"]["mode"] == "packet-up"
+    assert client_stream["xhttpSettings"]["host"] == "cdn.example.com"
+    assert client_stream["xhttpSettings"]["path"] == "/ws"
+    assert "type=xhttp" in client["vless_url"]
+    assert "path=%2Fws" in client["vless_url"]
+    _, _, payload = _decode_vpn_url(client["vpn_url"])
+    xray_meta = payload["containers"][0]["xray"]
+    assert xray_meta["xray_transport"] == "xhttp"
+    assert xray_meta["xhttp"]["xhttp_host"] == "cdn.example.com"
+    assert xray_meta["xhttp"]["xhttp_mode"] == "packet-up"
+
+    mkcp_cfg = xray.normalize_xray_config({"transport": "mkcp", "security": "tls", "sni": "www.example.com"})
+    assert mkcp_cfg["security"] == "tls"
+    with pytest.raises(AppError, match="REALITY is not supported"):
+        xray.normalize_xray_config({"transport": "mkcp", "security": "reality"})
+    with pytest.raises(AppError, match="Xray release"):
+        xray.normalize_xray_config({"release": "latest"})
 
 
 def test_cloudflare_settings_and_worker_js(tower_db: str) -> None:

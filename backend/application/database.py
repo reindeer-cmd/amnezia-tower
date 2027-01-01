@@ -35,14 +35,23 @@ class DatabaseUseCases:
         candidate = ops.save_import_candidate(raw)
 
         def runner(ctx: JobContext) -> dict[str, Any]:
+            ctx.log("Validated candidate snapshot; preparing database swap")
             ctx.update(20, "Applying validated tower database…")
             snapshot = self.jobs.get_job(ctx.job_id, include_result=False)
+            logs = self.jobs.get_job_logs(ctx.job_id)
             try:
-                ops.inject_import_job(candidate, snapshot)
+                ops.inject_import_job(candidate, snapshot, logs=logs)
+                ctx.log("Replacing active tower database contents…")
                 result = ops.import_tower_db(candidate, self.db_path)
                 # Mark stale in-flight rows from the imported snapshot as failed,
                 # but keep the active import job (and its lock) visible.
                 self.jobs.recover_jobs(keep_job_id=ctx.job_id)
+                ctx.log(
+                    "Imported schema version "
+                    f"{result.get('imported_schema_version')} (database version "
+                    f"{result.get('schema_version')})",
+                    level="success",
+                )
                 ctx.update(92, "Database imported; reloading panel state…")
                 return result
             finally:

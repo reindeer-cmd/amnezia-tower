@@ -62,6 +62,31 @@ const web = reactive({
   secret: "",
   regenerate_secret: false,
 });
+const xr = reactive({
+  release: "v26.10.31",
+  // Values mirror the Amnezia client Xray server config defaults.
+
+  port: 443,
+  transport: "raw",
+  security: "reality",
+  flow: "xtls-rprx-vision",
+  sni: "dl.google.com",
+  fingerprint: "firefox",
+  alpn: "h2",
+  xhttp_mode: "stream-one",
+  xhttp_host: "www.googletagmanager.com",
+  xhttp_path: "/",
+  xhttp_uplink_method: "POST",
+  xhttp_disable_grpc: true,
+  xhttp_disable_sse: true,
+  mkcp_tti: "50",
+  mkcp_mtu: "1350",
+  mkcp_uplink_capacity: "5",
+  mkcp_downlink_capacity: "20",
+  mkcp_cwnd_multiplier: "1",
+  mkcp_max_sending_window: "",
+});
+const xrayFingerprints = ["chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random"];
 
 function resetForms() {
   const c = services.value.cloudflare?.config || {};
@@ -93,16 +118,50 @@ function resetForms() {
   web.workers = String(w.workers ?? "1");
   web.secret = w.secret || "";
   web.regenerate_secret = false;
+  const x = services.value.xray?.config || {};
+  xr.release = x.release || "v26.10.31";
+  xr.port = Number(x.port || 443);
+  xr.transport = x.transport || "raw";
+  xr.security = x.security || "reality";
+  xr.flow = x.flow || "";
+  xr.sni = x.sni || "dl.google.com";
+  xr.fingerprint = x.fingerprint || "firefox";
+  xr.alpn = x.alpn || "h2";
+  xr.xhttp_mode = x.xhttp_mode || "stream-one";
+  xr.xhttp_host = x.xhttp_host || "www.googletagmanager.com";
+  xr.xhttp_path = x.xhttp_path || "/";
+  xr.xhttp_uplink_method = x.xhttp_uplink_method || "POST";
+  xr.xhttp_disable_grpc = x.xhttp_disable_grpc !== false;
+  xr.xhttp_disable_sse = x.xhttp_disable_sse !== false;
+  xr.mkcp_tti = String(x.mkcp_tti ?? "50");
+  xr.mkcp_mtu = String(x.mkcp_mtu ?? "1350");
+  xr.mkcp_uplink_capacity = String(x.mkcp_uplink_capacity ?? "5");
+  xr.mkcp_downlink_capacity = String(x.mkcp_downlink_capacity ?? "20");
+  xr.mkcp_cwnd_multiplier = String(x.mkcp_cwnd_multiplier ?? "1");
+  xr.mkcp_max_sending_window = String(x.mkcp_max_sending_window ?? "");
 }
 
 watch(
-  () => [selected.value, JSON.stringify(services.value.cloudflare?.config || {}), JSON.stringify(services.value.telegram_mt?.config || {}), JSON.stringify(services.value.telegram_web?.config || {})],
+  () => [
+    selected.value,
+    JSON.stringify(services.value.xray?.config || {}),
+    JSON.stringify(services.value.cloudflare?.config || {}),
+    JSON.stringify(services.value.telegram_mt?.config || {}),
+    JSON.stringify(services.value.telegram_web?.config || {}),
+  ],
   () => {
     resetForms();
     error.value = "";
     resultText.value = "";
   },
   { immediate: true },
+);
+watch(
+  () => [xr.transport, xr.security],
+  () => {
+    if (xr.transport === "mkcp" && xr.security === "reality") xr.security = "none";
+    if (xr.transport !== "raw" || xr.security === "none") xr.flow = "";
+  },
 );
 watch(selected, () => {
   stopLogAutoRefresh();
@@ -149,6 +208,30 @@ function bodyFor(service: string): Record<string, any> {
       regenerate_secret: mt.regenerate_secret,
     };
   }
+  if (service === "xray") {
+    return {
+      release: xr.release,
+      port: Number(xr.port),
+      transport: xr.transport,
+      security: xr.security,
+      flow: xr.flow,
+      sni: xr.sni,
+      fingerprint: xr.fingerprint,
+      alpn: xr.alpn,
+      xhttp_mode: xr.xhttp_mode,
+      xhttp_host: xr.xhttp_host,
+      xhttp_path: xr.xhttp_path,
+      xhttp_uplink_method: xr.xhttp_uplink_method,
+      xhttp_disable_grpc: xr.xhttp_disable_grpc,
+      xhttp_disable_sse: xr.xhttp_disable_sse,
+      mkcp_tti: xr.mkcp_tti,
+      mkcp_mtu: xr.mkcp_mtu,
+      mkcp_uplink_capacity: xr.mkcp_uplink_capacity,
+      mkcp_downlink_capacity: xr.mkcp_downlink_capacity,
+      mkcp_cwnd_multiplier: xr.mkcp_cwnd_multiplier,
+      mkcp_max_sending_window: xr.mkcp_max_sending_window,
+    };
+  }
   return {
     hostname: web.hostname,
     acme_email: web.acme_email,
@@ -170,13 +253,19 @@ function validateService(service: string): string {
   if (service === "cloudflare") {
     if (!cf.worker_name.trim() || !cf.account_id.trim()) return "Cloudflare Worker name and Account ID are required.";
   }
+  if (service === "xray") {
+    const port = Number(xr.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return "Xray port must be 1–65535.";
+    if (!xr.sni.trim()) return "Xray SNI/site is required.";
+    if (xr.transport === "mkcp" && xr.security === "reality") return "REALITY is not supported with mKCP; choose TLS or None.";
+  }
   return "";
 }
 
 async function saveForm(silent = false): Promise<boolean> {
   error.value = "";
   const service = selected.value;
-  if (service !== "cloudflare" && service !== "telegram_mt" && service !== "telegram_web") return true;
+  if (!["cloudflare", "telegram_mt", "telegram_web", "xray"].includes(service)) return true;
   const validation = validateService(service);
   if (validation) {
     error.value = validation;
@@ -209,7 +298,7 @@ async function runAction(action: string) {
     return;
   }
   if (["install", "configure", "apply", "reinstall", "deploy-cloudflare", "test-cloudflare"].includes(action)) {
-    if (service === "telegram_web" || service === "telegram_mt" || service === "cloudflare") {
+    if (["telegram_web", "telegram_mt", "cloudflare", "xray"].includes(service)) {
       const ok = await saveForm(true);
       if (!ok) return;
     }
@@ -320,8 +409,11 @@ onBeforeUnmount(() => {
         </template>
         <template v-else>
           <span>Port</span><b class="mono">{{ ws.detail?.xray?.port || "—" }}</b>
+          <span>Transport</span><b class="mono">{{ ws.detail?.xray?.transport || ws.detail?.xray?.network || "—" }}</b>
           <span>SNI</span><b class="mono">{{ ws.detail?.xray?.sni || "—" }}</b>
           <span>Security</span><b class="mono">{{ ws.detail?.xray?.security || "—" }}</b>
+          <span>Flow</span><b class="mono">{{ ws.detail?.xray?.flow || "—" }}</b>
+          <span>Fingerprint</span><b class="mono">{{ ws.detail?.xray?.fingerprint || "—" }}</b>
         </template>
       </div>
 
@@ -349,6 +441,87 @@ onBeforeUnmount(() => {
         <span>Network</span><b class="mono">{{ svc.config?.network || "amnezia-dns-net" }}</b>
         <span>Internal IP</span><b class="mono">{{ svc.config?.ip || "172.29.172.254" }}</b>
       </div>
+
+      <form v-else-if="selected === 'xray'" class="form-grid svc-form" @submit.prevent="saveForm()">
+        <label>Port<input v-model.number="xr.port" type="number" min="1" max="65535" /></label>
+        <label>Transport
+          <select v-model="xr.transport">
+            <option value="raw">RAW (TCP)</option>
+            <option value="xhttp">XHTTP</option>
+            <option value="mkcp">mKCP</option>
+          </select>
+        </label>
+        <label>Security
+          <select v-model="xr.security">
+            <option value="reality">REALITY</option>
+            <option value="tls">TLS</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+        <label>Flow
+          <select v-model="xr.flow" :disabled="xr.transport !== 'raw' || xr.security === 'none'">
+            <option value="">Empty</option>
+            <option value="xtls-rprx-vision">xtls-rprx-vision</option>
+            <option value="xtls-rprx-vision-udp443">xtls-rprx-vision-udp443</option>
+          </select>
+        </label>
+        <label>SNI / REALITY site<input v-model="xr.sni" placeholder="dl.google.com" /></label>
+        <label>Fingerprint
+          <select v-model="xr.fingerprint">
+            <option v-for="fp in xrayFingerprints" :key="fp" :value="fp">{{ fp }}</option>
+          </select>
+        </label>
+        <label>ALPN
+          <select v-model="xr.alpn">
+            <option value="h2">h2</option>
+            <option value="http/1.1">http/1.1</option>
+            <option value="h2,http/1.1">h2,http/1.1</option>
+          </select>
+        </label>
+        <label>Xray release tag<input v-model="xr.release" placeholder="v26.10.31" /></label>
+
+        <template v-if="xr.transport === 'xhttp'">
+          <label>XHTTP mode
+            <select v-model="xr.xhttp_mode">
+              <option value="auto">Auto</option>
+              <option value="packet-up">Packet-up</option>
+              <option value="stream-up">Stream-up</option>
+              <option value="stream-one">Stream-one</option>
+            </select>
+          </label>
+          <label>XHTTP host<input v-model="xr.xhttp_host" placeholder="www.googletagmanager.com" /></label>
+          <label>XHTTP path<input v-model="xr.xhttp_path" placeholder="/" /></label>
+          <label>Uplink HTTP method
+            <select v-model="xr.xhttp_uplink_method">
+              <option value="POST">POST</option>
+              <option value="PUT">PUT</option>
+              <option value="PATCH">PATCH</option>
+            </select>
+          </label>
+          <label class="check-label"><input v-model="xr.xhttp_disable_grpc" type="checkbox" /> Disable gRPC header</label>
+          <label class="check-label"><input v-model="xr.xhttp_disable_sse" type="checkbox" /> Disable SSE header</label>
+        </template>
+
+        <template v-if="xr.transport === 'mkcp'">
+          <label>TTI (10–100 ms)<input v-model="xr.mkcp_tti" type="number" min="10" max="100" /></label>
+          <label>MTU (576–1460)<input v-model="xr.mkcp_mtu" type="number" min="576" max="1460" /></label>
+          <label>Uplink capacity<input v-model="xr.mkcp_uplink_capacity" type="number" min="0" /></label>
+          <label>Downlink capacity<input v-model="xr.mkcp_downlink_capacity" type="number" min="0" /></label>
+          <label>CWND multiplier<input v-model="xr.mkcp_cwnd_multiplier" type="number" min="1" /></label>
+          <label>Max sending window<input v-model="xr.mkcp_max_sending_window" placeholder="Optional, >= MTU" /></label>
+        </template>
+
+        <p v-if="xr.security === 'tls'" class="hint form-span">
+          TLS uses a self-signed certificate in <code>/opt/amnezia/xray</code>; its SHA-256 fingerprint is pinned in generated client configs.
+        </p>
+        <div class="form-actions form-span">
+          <button type="submit" class="primary-btn small" :disabled="isLockedAction()"><AppIcon name="save" :size="14" /> Save Xray settings</button>
+        </div>
+        <p class="hint form-span">
+          Modes follow the Amnezia client: RAW/XHTTP/mKCP transport, REALITY/TLS/None security, vision flow, XHTTP and mKCP tuning.
+          Saving stores settings locally; use <b>Apply config / restart</b> to write <code>server.json</code> and recreate the container.
+        </p>
+      </form>
 
       <form v-else-if="selected === 'telegram_mt'" class="form-grid svc-form" @submit.prevent="saveForm()">
         <label>Port<input v-model.number="mt.port" type="number" min="1" max="65535" /></label>
@@ -413,8 +586,16 @@ onBeforeUnmount(() => {
           <button class="ghost-btn small" :disabled="isLockedAction()" @click="runAction('logs')"><AppIcon name="terminal" :size="14" /> Logs</button>
         </template>
         <template v-else-if="selected === 'awg' || selected === 'xray'">
-          <button class="primary-btn small" :disabled="isLockedAction()" @click="runAction(svc.exists ? 'reinstall' : 'install')">
-            <AppIcon :name="busyAction ? 'refresh' : (svc.exists ? 'rotate' : 'download')" :size="14" :class="{ spin: !!busyAction }" /> {{ svc.exists ? "Repair / restart" : "Install" }}
+          <button
+            class="primary-btn small"
+            :disabled="isLockedAction()"
+            @click="runAction(selected === 'xray' && svc.exists ? 'apply' : (svc.exists ? 'reinstall' : 'install'))"
+          >
+            <AppIcon :name="busyAction ? 'refresh' : (svc.exists ? 'rotate' : 'download')" :size="14" :class="{ spin: !!busyAction }" />
+            {{ svc.exists ? (selected === "xray" ? "Apply config / restart" : "Repair / restart") : "Install" }}
+          </button>
+          <button v-if="selected === 'xray' && svc.exists" class="ghost-btn small" :disabled="isLockedAction()" @click="runAction('reinstall')">
+            <AppIcon :name="busyAction === 'reinstall' ? 'refresh' : 'download'" :size="14" :class="{ spin: busyAction === 'reinstall' }" /> Reinstall
           </button>
           <button class="ghost-btn small" :disabled="isLockedAction()" @click="router.push(`/servers/${serverId}/users`)"><AppIcon name="users" :size="14" /> Users &amp; configs</button>
           <template v-if="svc.exists">

@@ -65,6 +65,9 @@ class JobService:
     def get_job(self, job_id: int, include_result: bool = True) -> dict[str, Any]:
         return self.store.get_job(job_id, include_result=include_result)
 
+    def get_job_logs(self, job_id: int, limit: int = 500) -> list[dict[str, Any]]:
+        return self.store.get_job_logs(job_id, limit=limit)
+
     def list_jobs(self, limit: int = 30) -> list[dict[str, Any]]:
         return self.store.list_jobs(limit)
 

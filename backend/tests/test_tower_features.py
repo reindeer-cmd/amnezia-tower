@@ -39,7 +39,7 @@ def test_init_marks_tower_metadata(tower_db: str) -> None:
     info = db_ops.tower_info(tower_db)
     assert info["app_id"] == "amnezia-tower"
     assert info["schema_version"] == tower_constants.TOWER_SCHEMA_VERSION
-    assert info["current_schema_version"] == 4
+    assert info["current_schema_version"] == 5
     assert info["compatible"] is True
 
 

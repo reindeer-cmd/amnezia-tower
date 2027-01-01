@@ -82,6 +82,13 @@ Service config/actions:
 - Telegram Web proxy forms are saved automatically before install; hostname +
   ACME email are required and host-port conflicts (for example Xray on 443) are
   rejected with a clear error.
+- Xray core has a config form mirroring the Amnezia client mode fields
+  (`port`, `transport` raw/xhttp/mkcp, `security` reality/tls/none, `flow`,
+  `sni`, `fingerprint`, `alpn`, XHTTP mode/host/path/uplink method/header flags,
+  mKCP tuning and pinned `release`). Saving stores config locally; **Apply
+  config / restart** writes/validates `server.json` while preserving existing
+  clients/`clientsTable`, and **Reinstall** rebuilds the image and applies the
+  config. See [protocols](../reference/protocols.md).
 
 ### Fresh-server provisioning
 

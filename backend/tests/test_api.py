@@ -100,6 +100,18 @@ def test_create_server_runs_as_job_and_releases_lock(client: TestClient, monkeyp
     assert done["result"] == created
     assert done["locks"] == [{"target_type": "server", "target_key": "new"}]
 
+    logs_resp = client.get(f"/api/jobs/{job['id']}/logs")
+    assert logs_resp.status_code == 200
+    logs = logs_resp.json()["logs"]
+    messages = [entry["message"] for entry in logs]
+    assert messages[0] == "Queued"
+    assert any("authentication: password" in msg for msg in messages)
+    assert any("Testing SSH connection" in msg for msg in messages)
+    assert any("Server saved with id #7" in msg for msg in messages)
+    assert messages[-1] == "Completed"
+    assert all(entry["job_id"] == job["id"] for entry in logs)
+    assert "secret" not in json.dumps(logs)
+
     # Lock rows are released when the job finishes.
     jobs = client.get("/api/jobs").json()["jobs"]
     assert any(j["id"] == job["id"] and j["status"] == "success" for j in jobs)
@@ -131,6 +143,40 @@ def test_create_server_with_local_key_auth_needs_no_password(client: TestClient,
     assert done["status"] == "success", done
     assert captured["ssh_auth"] == "key"
     assert captured["ssh_password"] == ""
+
+
+def test_job_logs_capture_custom_steps_and_failure(app, client: TestClient) -> None:
+    job_service = app.state.container.job_service()
+
+    def failing_runner(ctx):
+        ctx.log("custom detail", level="warn")
+        ctx.update(50, "Halfway there")
+        raise AppError("boom failure")
+
+    submitted = job_service.submit(
+        JobSpec(
+            kind="server",
+            action="failing-action",
+            target_type="server",
+            target_key="99",
+            locks=[LockTarget(target_type="server", target_key="99")],
+        ),
+        failing_runner,
+    )
+    done = wait_for_job(client, submitted["id"])
+    assert done["status"] == "failed"
+    logs = client.get(f"/api/jobs/{submitted['id']}/logs").json()["logs"]
+    assert [entry["level"] for entry in logs] == ["info", "info", "warn", "info", "error"]
+    assert [entry["message"] for entry in logs] == [
+        "Queued",
+        "Starting…",
+        "custom detail",
+        "Halfway there",
+        "boom failure",
+    ]
+    assert logs[2]["progress"] is None
+    assert logs[3]["progress"] == 50
+    assert client.get("/api/jobs/999999/logs").status_code == 404
 
 
 def test_entity_locks_block_conflicts_and_show_locks(app, client: TestClient, monkeypatch) -> None:
@@ -283,7 +329,7 @@ def test_database_export_and_import_job(client: TestClient) -> None:
     assert export.status_code == 200
     assert export.headers["content-type"] == "application/octet-stream"
     assert "amnezia-tower-v" in export.headers["content-disposition"]
-    assert export.headers["x-tower-schema-version"] == "4"
+    assert export.headers["x-tower-schema-version"] == "5"
     data = export.content
 
     rejected = client.post("/api/db/import", content=b"not sqlite")
@@ -299,11 +345,13 @@ def test_database_export_and_import_job(client: TestClient) -> None:
     job = imported.json()["job"]
     done = wait_for_job(client, job["id"], timeout=10)
     assert done["status"] == "success", done
-    assert done["result"]["schema_version"] == 4
+    assert done["result"]["schema_version"] == 5
+    logs = client.get(f"/api/jobs/{job['id']}/logs").json()["logs"]
+    assert any(entry["message"] == "Completed" for entry in logs)
 
     info = client.get("/api/db").json()["database"]
     assert info["app_id"] == "amnezia-tower"
-    assert info["schema_version"] == 4
+    assert info["schema_version"] == 5
 
 
 def test_logging_writes_console_and_file_with_env_path(tmp_path: Path, monkeypatch) -> None:

@@ -63,6 +63,19 @@ class JobListEnvelope(ApiModel):
     jobs: list[JobModel]
 
 
+class JobLogModel(ApiModel):
+    id: int
+    job_id: int
+    ts: int
+    level: str
+    progress: int | None = None
+    message: str
+
+
+class JobLogListEnvelope(ApiModel):
+    logs: list[JobLogModel]
+
+
 class EntityJobEnvelope(JobEnvelope):
     user: dict[str, Any] | None = None
 
@@ -163,6 +176,26 @@ class ServiceConfigUpdate(StrictModel):
     carrier_mode: str | None = None
     http_port: int | None = None
     https_port: int | None = None
+    # Xray core (matches Amnezia client transport/security/flow/xhttp/mKCP fields)
+    release: str | None = None
+    transport: str | None = None
+    security: str | None = None
+    flow: str | None = None
+    sni: str | None = None
+    fingerprint: str | None = None
+    alpn: str | None = None
+    xhttp_mode: str | None = None
+    xhttp_host: str | None = None
+    xhttp_path: str | None = None
+    xhttp_uplink_method: str | None = None
+    xhttp_disable_grpc: bool | None = None
+    xhttp_disable_sse: bool | None = None
+    mkcp_tti: int | str | None = None
+    mkcp_mtu: int | str | None = None
+    mkcp_uplink_capacity: int | str | None = None
+    mkcp_downlink_capacity: int | str | None = None
+    mkcp_cwnd_multiplier: int | str | None = None
+    mkcp_max_sending_window: int | str | None = None
 
 
 class CloudflareConfigUpdate(StrictModel):
@@ -302,6 +335,8 @@ __all__ = [
     "JobModel",
     "JobEnvelope",
     "JobListEnvelope",
+    "JobLogModel",
+    "JobLogListEnvelope",
     "EntityJobEnvelope",
     "ServerCreate",
     "ServerUpdate",

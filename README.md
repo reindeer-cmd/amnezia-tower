@@ -28,7 +28,8 @@ Start with the living documentation and knowledge base:
   services and inspect service logs/configs.
 - **Server workspace**: Dashboard, Services, Users & Configs, and Settings tabs.
 - **AmneziaWG + Xray**: raw user CRUD, config/QR generation for native clients
-  and the Amnezia app, per-server endpoint overrides.
+  and the Amnezia app, per-server endpoint overrides, configurable Xray
+  transport/security/flow/SNI/XHTTP/mKCP modes matching the Amnezia client.
 - **Services**: AmneziaWG, Xray core, Cloudflare Xray origin/Worker, Amnezia
   DNS, Telegram MTProxy and Telegram Web proxy (TProxy).
 - **Unified panel users**: one identity across servers/protocols with
@@ -45,7 +46,8 @@ Start with the living documentation and knowledge base:
   schema version is not lower than the running panel's version into the active
   backend.
 - **Background jobs**: server/service/user/config/DB-import/Cloudflare actions
-  run as persisted jobs with progress and atomic multi-entity locks.
+  run as persisted jobs with progress, persistent per-job log history and atomic
+  multi-entity locks; the add/edit server modal shows live job progress/logs.
 - **Logging**: structured console + rotating file logs; log level and file path
   are environment variables (`LOG_LEVEL`, `LOG_DIR`, `LOG_FILE`).
 - **Activity + metrics**: AWG activity overview and Prometheus `/metrics`.

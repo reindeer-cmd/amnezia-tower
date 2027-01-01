@@ -68,6 +68,29 @@
   switching to key auth clears the stored password, switching back requires a
   new password. Key authentication does not store any password in the DB.
 
+## AmneziaWG runtime
+
+- The server runs AmneziaWG inside the `amnezia-awg2` container using the
+  bundled Go userspace implementation (`amneziawg-go`) when the host does not
+  have the AmneziaWG kernel module loaded. The kernel-module fallback log lines
+  are informational; installing the host kernel module is optional and not
+  managed by the tower.
+- `/opt/amnezia/awg/awg0.conf` and AWG key files are kept `0600` in a `0700`
+  directory to avoid weak-permission warnings and protect private keys.
+
+## Xray configuration modes
+
+- Xray service config supports `raw`/`xhttp`/`mkcp` transports,
+  `reality`/`tls`/`none` security, vision flow, SNI/site, uTLS fingerprint,
+  ALPN, XHTTP tuning and mKCP parameters matching the Amnezia client model.
+  mKCP does not support REALITY; use TLS or None.
+- TLS mode uses a self-signed certificate generated on the server (inside
+  `/opt/amnezia/xray`) and pinned in generated client configs. For public
+  clients/domains, a CA-issued certificate is not managed by the panel.
+- XHTTP/mKCP/client config generation follows the Amnezia client format; verify
+  connectivity with your specific client app after changing transport/security
+  modes. Changing modes can invalidate previously issued configs.
+
 ## Network/path issues
 
 - Some client network paths limit UDP flows to ~6 packets, breaking direct
@@ -82,7 +105,7 @@
   `DASHBOARD_DB_BACKEND=postgres`. Both backends share the same SQLModel schema
   and Alembic migrations (`backend/migrations/versions/`).
 - Import rejects foreign SQLite files and tower DBs with schema version lower
-  than the running panel (currently schema `4`). A newer-version DB is accepted
+  than the running panel (currently schema `5`). A newer-version DB is accepted
   and its version is preserved; very new unknown tables/features may not be
   understood by older code. On PostgreSQL import only tables/columns known to
   the current SQLModel metadata are copied.
@@ -93,6 +116,9 @@
 - Pre-Alembic SQLite/PostgreSQL databases are adopted once at startup (missing
   tables/columns added and stamped at head), but schema downgrades are never
   performed.
+- Per-job log history is retained only for the latest 200 finished jobs (older
+  jobs and their logs are pruned); logs capture step/progress/outcome details
+  and never include SSH passwords or API tokens.
 - The FastAPI app is designed to run as a **single uvicorn worker**: background
   workers and the job executor are in-process (`JOB_WORKERS` threads). Running
   multiple uvicorn workers would duplicate collectors/tracker/quota loops.

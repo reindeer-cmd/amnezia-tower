@@ -1,4 +1,4 @@
-import type { Job, Protocol } from "../domain/types";
+import type { Job, JobLog, Protocol } from "../domain/types";
 
 export class ApiError extends Error {
   status: number;
@@ -166,6 +166,7 @@ export const api = {
   jobs: {
     list: (limit = 40) => request<{ jobs: Job[] }>(`/api/jobs?limit=${limit}`),
     get: (id: number) => request<{ job: Job }>(`/api/jobs/${id}`),
+    logs: (id: number) => request<{ logs: JobLog[] }>(`/api/jobs/${id}/logs`),
   },
   database: {
     info: () => request<{ database: any }>("/api/db"),

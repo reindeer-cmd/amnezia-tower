@@ -214,6 +214,8 @@ def get_server_service_config(db_path: str, server_id: int, service: str) -> dic
         cfg = _service_get_config(db_path, server_id, "dns", {"container": DNS_CONTAINER})
         cfg.setdefault("container", DNS_CONTAINER)
         return cfg
+    if service == "xray":
+        return _xray_mod.get_xray_config(db_path, server_id)
     if service == "telegram_mt":
         cfg = _telegram_mt_config(db_path, server_id, server)
         return {**cfg, "links": _telegram_mt_links(server, cfg)}
@@ -240,6 +242,8 @@ def update_server_service(db_path: str, server_id: int, service: str, data: dict
         cfg["container"] = container_name
         _service_save_config(db_path, server_id, "dns", cfg)
         return get_server_service_config(db_path, server_id, "dns")
+    if service == "xray":
+        return _xray_mod.update_xray_config(db_path, server_id, data)
     if service == "telegram_mt":
         cfg = _telegram_mt_config(db_path, server_id, server)
         if "port" in data and data["port"] not in (None, ""):
@@ -328,6 +332,7 @@ def get_server_services(db_path: str, server_id: int) -> dict[str, Any]:
     cf_public = _cloudflare_mod._cloudflare_public(cf_internal)
     mt_cfg = _telegram_mt_config(db_path, server_id, server)
     web_cfg = _telegram_web_config(db_path, server_id)
+    xray_cfg = _xray_mod.get_xray_config(db_path, server_id)
 
     def svc_status(name: str) -> dict[str, Any]:
         st = _container_state({"containers": containers}, name)
@@ -341,8 +346,15 @@ def get_server_services(db_path: str, server_id: int) -> dict[str, Any]:
             **svc_status(server["container"]), "managed_by": "awg",
         },
         "xray": {
-            "id": "xray", "label": "Xray core", "description": "VLESS + REALITY on TCP 443 — container " + server["xray_container"],
-            **svc_status(server["xray_container"]), "managed_by": "xray",
+            "id": "xray",
+            "label": "Xray core",
+            "description": (
+                f"VLESS · {xray_cfg['transport']}/{xray_cfg['security']} · port {xray_cfg['port']} "
+                f"— container {server['xray_container']}"
+            ),
+            **svc_status(server["xray_container"]),
+            "managed_by": "xray",
+            "config": xray_cfg,
         },
         "cloudflare": {
             "id": "cloudflare", "label": "Cloudflare agent", "description": "Cloudflare Worker WebSocket front + local origin",
@@ -449,15 +461,26 @@ $SUDO docker ps --filter name={_sh_quote(container)} --format '{{{{.Names}}}} {{
         return get_server_services(db_path, server_id)
 
 
-def install_xray_core(db_path: str, server_id: int, force: bool = False) -> dict[str, Any]:
+def install_xray_core(
+    db_path: str,
+    server_id: int,
+    force: bool = False,
+    rebuild_image: bool = False,
+) -> dict[str, Any]:
     server = _require_server(db_path, server_id)
     xname = str(server.get("xray_container") or "amnezia-xray")
+    xname_q = _sh_quote(xname)
+    cfg = _xray_mod.get_xray_config(db_path, server_id)
     with _lock_for(server_id):
         probe = _xray_mod._probe_xray_from_server(server)
         if probe.get("ok") and not force:
             return probe
         _ensure_docker(server)
-        script = f'''
+        release = str(cfg["release"])
+        security = str(cfg["security"])
+        port = int(cfg["port"])
+        rebuild_flag = "1" if rebuild_image else "0"
+        prepare_script = f'''
 set -e
 ARCH=$(uname -m)
 case "$ARCH" in
@@ -465,80 +488,152 @@ case "$ARCH" in
   aarch64|arm64) XZIP="Xray-linux-arm64-v8a.zip" ;;
   *) XZIP="Xray-linux-64.zip" ;;
 esac
-if ! $SUDO docker image inspect amnezia-xray:latest >/dev/null 2>&1; then
+NEED_BUILD=0
+CURRENT_RELEASE=$($SUDO cat /opt/amnezia/xray-build/release.txt 2>/dev/null || true)
+if [ "{rebuild_flag}" = "1" ]; then
+  NEED_BUILD=1
+elif ! $SUDO docker image inspect amnezia-xray:latest >/dev/null 2>&1; then
+  NEED_BUILD=1
+elif ! $SUDO docker run --rm --entrypoint xray amnezia-xray:latest version >/dev/null 2>&1; then
+  NEED_BUILD=1
+elif [ "$CURRENT_RELEASE" != "{release}" ]; then
+  NEED_BUILD=1
+fi
+if [ "$NEED_BUILD" = "1" ]; then
   $SUDO mkdir -p /opt/amnezia/xray-build
   $SUDO tee /opt/amnezia/xray-build/Dockerfile >/dev/null <<'DOCKERFILE'
 FROM alpine:3.15
+ARG XZIP=Xray-linux-64.zip
 RUN apk add --no-cache ca-certificates curl unzip bash openssl && \\
     mkdir -p /opt/amnezia/xray && \\
-    curl -fL --retry 3 --max-time 120 "https://github.com/XTLS/Xray-core/releases/download/v26.10.31/${{XZIP}}" -o /tmp/xray.zip && \\
+    curl -fL --retry 3 --max-time 180 "https://github.com/XTLS/Xray-core/releases/download/{release}/${{XZIP}}" -o /tmp/xray.zip && \\
     unzip -o /tmp/xray.zip -d /usr/local/bin && chmod +x /usr/local/bin/xray && rm -f /tmp/xray.zip
 DOCKERFILE
-  $SUDO docker build --pull -t amnezia-xray:latest /opt/amnezia/xray-build >/tmp/amnezia-xray-build.log 2>&1 || {{ cat /tmp/amnezia-xray-build.log >&2; exit 3; }}
+  $SUDO docker build --pull --build-arg XZIP="$XZIP" -t amnezia-xray:latest /opt/amnezia/xray-build >/tmp/amnezia-xray-build.log 2>&1 || {{ cat /tmp/amnezia-xray-build.log >&2; exit 3; }}
+  printf '%s\\n' "{release}" | $SUDO tee /opt/amnezia/xray-build/release.txt >/dev/null
 fi
 $SUDO mkdir -p /opt/amnezia/xray
-if [ ! -s /opt/amnezia/xray/xray_uuid.key ] || [ ! -s /opt/amnezia/xray/xray_private.key ] || [ ! -s /opt/amnezia/xray/xray_public.key ] || [ ! -s /opt/amnezia/xray/xray_short_id.key ]; then
-  K=$($SUDO docker run --rm --entrypoint xray amnezia-xray:latest x25519 2>/dev/null)
-  PRIV=$(printf '%s\\n' "$K" | sed -n 's/^PrivateKey:[[:space:]]*//p' | head -1)
-  PUB=$(printf '%s\\n' "$K" | sed -n 's/^Password (PublicKey):[[:space:]]*//p' | head -1)
-  [ -z "$PUB" ] && PUB=$(printf '%s\\n' "$K" | sed -n 's/.*PublicKey[^:]*:[[:space:]]*//p' | head -1 | tr -d ' ')
-  if [ -z "$PRIV" ] || [ -z "$PUB" ]; then echo "xray x25519 failed: $K" >&2; exit 4; fi
-  UUID=$($SUDO docker run --rm --entrypoint xray amnezia-xray:latest uuid 2>/dev/null | head -1)
-  [ -z "$UUID" ] && UUID=$(python3 -c 'import uuid; print(uuid.uuid4())')
-  SID=$(openssl rand -hex 8)
-  printf '%s\\n' "$PRIV" > /opt/amnezia/xray/xray_private.key
-  printf '%s\\n' "$PUB" > /opt/amnezia/xray/xray_public.key
-  printf '%s\\n' "$UUID" > /opt/amnezia/xray/xray_uuid.key
-  printf '%s\\n' "$SID" > /opt/amnezia/xray/xray_short_id.key
-fi
-PRIV=$(tr -d '[:space:]' < /opt/amnezia/xray/xray_private.key)
-UUID=$(tr -d '[:space:]' < /opt/amnezia/xray/xray_uuid.key)
-SID=$(tr -d '[:space:]' < /opt/amnezia/xray/xray_short_id.key)
-if [ ! -s /opt/amnezia/xray/server.json ] || [ "{1 if force else 0}" = "1" ]; then
-cat > /opt/amnezia/xray/server.json <<JSONEOF
-{{
-  "log": {{"loglevel": "warning"}},
-  "inbounds": [{{
-    "port": 443,
-    "protocol": "vless",
-    "settings": {{
-      "clients": [{{"id": "$UUID", "flow": "xtls-rprx-vision"}}],
-      "decryption": "none"
-    }},
-    "streamSettings": {{
-      "network": "tcp",
-      "security": "reality",
-      "realitySettings": {{
-        "dest": "dl.google.com:443",
-        "serverNames": ["dl.google.com"],
-        "privateKey": "$PRIV",
-        "shortIds": ["$SID"]
-      }}
-    }}
-  }}],
-  "outbounds": [{{"protocol": "freedom"}}]
+has_key() {{ [ -f "$1" ] && [ -n "$(tr -d '[:space:]' < "$1" 2>/dev/null)" ]; }}
+parse_priv() {{
+  printf '%s\\n' "$1" | sed -n 's/.*[Pp]rivate[ ]*[Kk]ey:[[:space:]]*//p' | head -1 | tr -d '[:space:]'
 }}
-JSONEOF
+parse_pub() {{
+  PUB=$(printf '%s\\n' "$1" | sed -n 's/.*(PublicKey):[[:space:]]*//p' | head -1)
+  [ -z "$PUB" ] && PUB=$(printf '%s\\n' "$1" | sed -n 's/.*[Pp]ublic[ ]*[Kk]ey:[[:space:]]*//p' | head -1)
+  printf '%s' "$PUB" | tr -d '[:space:]'
+}}
+if ! has_key /opt/amnezia/xray/xray_uuid.key; then
+  UUID=$($SUDO docker run --rm --entrypoint xray amnezia-xray:latest uuid 2>/dev/null | head -1 || true)
+  [ -z "$UUID" ] && UUID=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || true)
+  [ -z "$UUID" ] && UUID=$(python3 -c 'import uuid; print(uuid.uuid4())' 2>/dev/null || true)
+  [ -n "$UUID" ] && printf '%s\\n' "$UUID" > /opt/amnezia/xray/xray_uuid.key
 fi
+if ! has_key /opt/amnezia/xray/xray_short_id.key; then
+  SID=$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \\n')
+  [ -n "$SID" ] && printf '%s\\n' "$SID" > /opt/amnezia/xray/xray_short_id.key
+fi
+if has_key /opt/amnezia/xray/xray_private.key && ! has_key /opt/amnezia/xray/xray_public.key; then
+  PRIV=$(tr -d '[:space:]' < /opt/amnezia/xray/xray_private.key)
+  K=$($SUDO docker run --rm --entrypoint xray amnezia-xray:latest x25519 -i "$PRIV" 2>/dev/null || true)
+  PUB=$(parse_pub "$K")
+  [ -n "$PUB" ] && printf '%s\\n' "$PUB" > /opt/amnezia/xray/xray_public.key
+fi
+if ! has_key /opt/amnezia/xray/xray_private.key || ! has_key /opt/amnezia/xray/xray_public.key; then
+  K=$($SUDO docker run --rm --entrypoint xray amnezia-xray:latest x25519 2>/dev/null || true)
+  PRIV=$(parse_priv "$K")
+  PUB=$(parse_pub "$K")
+  if [ -n "$PRIV" ] && [ -n "$PUB" ]; then
+    printf '%s\\n' "$PRIV" > /opt/amnezia/xray/xray_private.key.tmp
+    printf '%s\\n' "$PUB" > /opt/amnezia/xray/xray_public.key.tmp
+    mv /opt/amnezia/xray/xray_private.key.tmp /opt/amnezia/xray/xray_private.key
+    mv /opt/amnezia/xray/xray_public.key.tmp /opt/amnezia/xray/xray_public.key
+  else
+    echo "xray x25519 failed: $K" >&2
+    exit 4
+  fi
+fi
+if [ "{security}" = "tls" ]; then
+  if ! has_key /opt/amnezia/xray/tls_cert.pem || ! has_key /opt/amnezia/xray/tls_key.pem; then
+    $SUDO docker run --rm --entrypoint sh -v /opt/amnezia/xray:/keys amnezia-xray:latest -c 'openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=amnezia-xray" -keyout /keys/tls_key.pem -out /keys/tls_cert.pem >/dev/null 2>&1'
+  fi
+  FP=$($SUDO docker run --rm --entrypoint sh -v /opt/amnezia/xray:/keys amnezia-xray:latest -c 'openssl x509 -noout -fingerprint -sha256 -in /keys/tls_cert.pem | sed "s/.*=//" | tr -d ":\\n" | tr "A-F" "a-f"')
+  printf '%s\\n' "$FP" > /opt/amnezia/xray/tls_fingerprint
+fi
+printf '\\n::UUID::\\n'; cat /opt/amnezia/xray/xray_uuid.key 2>/dev/null || true
+printf '\\n::PRIV::\\n'; cat /opt/amnezia/xray/xray_private.key 2>/dev/null || true
+printf '\\n::PUB::\\n'; cat /opt/amnezia/xray/xray_public.key 2>/dev/null || true
+printf '\\n::SID::\\n'; cat /opt/amnezia/xray/xray_short_id.key 2>/dev/null || true
+printf '\\n::TLSFP::\\n'; cat /opt/amnezia/xray/tls_fingerprint 2>/dev/null || true
+printf '\\n::EXISTING::\\n'; cat /opt/amnezia/xray/server.json 2>/dev/null || true
+printf '\\n::TABLE::\\n'; cat /opt/amnezia/xray/clientsTable 2>/dev/null || true
+printf '\\n::END::\\n'
+'''
+        prepare_out = _run_remote(server, prepare_script, timeout=300)
+        sections = _parse_marked_sections(prepare_out)
+        keys = {
+            "uuid": sections.get("UUID", "").strip(),
+            "private_key": sections.get("PRIV", "").strip(),
+            "public_key": sections.get("PUB", "").strip(),
+            "short_id": sections.get("SID", "").strip(),
+            "tls_fingerprint": sections.get("TLSFP", "").strip(),
+        }
+        for key in ("uuid", "private_key", "public_key", "short_id"):
+            if not keys[key]:
+                raise AppError(f"Xray key setup failed: missing {key}")
+        existing_cfg: dict[str, Any] | None = None
+        raw_existing = sections.get("EXISTING", "").strip()
+        if raw_existing:
+            try:
+                parsed = json.loads(raw_existing)
+                if isinstance(parsed, dict):
+                    existing_cfg = parsed
+            except Exception:
+                existing_cfg = None
+        table = _xray_mod._parse_xray_clients_table(sections.get("TABLE", ""))
+        if not table:
+            created = time.strftime("%a %b %d %H:%M:%S %Y")
+            table = [{"clientId": keys["uuid"], "name": "admin", "creationDate": created}]
+        server_config = _xray_mod.build_xray_server_config(cfg, keys, existing_cfg)
+        cfg_b64 = base64.b64encode(json.dumps(server_config, indent=4).encode("utf-8")).decode("ascii")
+        table_b64 = base64.b64encode(
+            _xray_mod._serialize_xray_clients_table(table).encode("utf-8")
+        ).decode("ascii")
+        run_script = f'''
+set -e
+$SUDO mkdir -p /opt/amnezia/xray
+printf '%s' '{cfg_b64}' | base64 -d | $SUDO tee /opt/amnezia/xray/server.new.json >/dev/null
+$SUDO docker run --rm --entrypoint xray -v /opt/amnezia/xray:/opt/amnezia/xray amnezia-xray:latest -test -format json -config /opt/amnezia/xray/server.new.json >/tmp/amnezia-xray-test.log 2>&1 || {{ cat /tmp/amnezia-xray-test.log >&2; $SUDO rm -f /opt/amnezia/xray/server.new.json; echo "Xray rejected server config" >&2; exit 5; }}
 if [ ! -s /opt/amnezia/xray/clientsTable ]; then
-  CREATED=$(date "+%a %b %d %H:%M:%S %Y")
-  printf '[\\n    {{\\n        "clientId": "%s",\\n        "userData": {{\\n            "clientName": "admin",\\n            "creationDate": "%s"\\n        }}\\n    }}\\n]\\n' "$UUID" "$CREATED" > /opt/amnezia/xray/clientsTable
+  printf '%s' '{table_b64}' | base64 -d | $SUDO tee /opt/amnezia/xray/clientsTable >/dev/null
 fi
-if $SUDO docker ps -a --format '{{{{.Names}}}}' | grep -qx {_sh_quote(xname)}; then
-  $SUDO docker rm -f {_sh_quote(xname)} >/dev/null
+$SUDO mv -f /opt/amnezia/xray/server.new.json /opt/amnezia/xray/server.json
+if $SUDO docker ps -a --format '{{{{.Names}}}}' | grep -qx {xname_q}; then
+  $SUDO docker rm -f {xname_q} >/dev/null
 fi
-$SUDO docker run -d --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 --restart always --name {_sh_quote(xname)} \\
-  --entrypoint xray -p 443:443/tcp -p 443:443/udp \\
+$SUDO docker run -d --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 --restart always --name {xname_q} \\
+  --entrypoint xray -p {port}:{port}/tcp -p {port}:{port}/udp \\
   -v /opt/amnezia/xray:/opt/amnezia/xray amnezia-xray:latest \\
   run -c /opt/amnezia/xray/server.json >/dev/null
 if $SUDO docker network inspect amnezia-dns-net >/dev/null 2>&1; then
-  $SUDO docker network connect amnezia-dns-net {_sh_quote(xname)} >/dev/null 2>&1 || true
+  $SUDO docker network connect amnezia-dns-net {xname_q} >/dev/null 2>&1 || true
 fi
-sleep 0.6
-$SUDO docker ps --filter name={_sh_quote(xname)} --format '{{{{.Names}}}} {{{{.Status}}}}'
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  ST=$($SUDO docker ps --filter name={xname_q} --format '{{{{.Status}}}}' | head -1)
+  case "$ST" in Up*) echo "$ST"; exit 0;; esac
+  sleep 0.5
+done
+$SUDO docker logs --tail 80 {xname_q} >&2 || true
+echo "Xray container failed to start" >&2
+exit 6
 '''
-        _run_remote(server, script, timeout=240)
-        return _xray_mod._probe_xray_from_server(server)
+        _run_remote(server, run_script, timeout=120)
+        result = _xray_mod._probe_xray_from_server(server)
+        if not result.get("ok"):
+            raise AppError(
+                "Xray installed but probe failed: "
+                + str(result.get("error") or result.get("status") or "unknown error")
+            )
+        return result
 
 
 MT_START_SCRIPT = r'''#!/bin/sh
@@ -793,7 +888,12 @@ def service_action(db_path: str, server_id: int, service: str, action: str) -> d
             _awg_mod.install_server(db_path, server_id)
         elif service == "xray":
             _xray_mod._probe_xray_from_server(server)
-            install_xray_core(db_path, server_id, force=force)
+            if action == "reinstall":
+                install_xray_core(db_path, server_id, force=True, rebuild_image=True)
+            elif action in ("configure", "apply"):
+                install_xray_core(db_path, server_id, force=True, rebuild_image=False)
+            else:
+                install_xray_core(db_path, server_id, force=False, rebuild_image=False)
         elif service == "dns":
             install_dns(db_path, server_id, force=force)
         elif service == "telegram_mt":

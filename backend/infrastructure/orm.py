@@ -108,6 +108,16 @@ class JobLock(SQLModel, table=True):
     job_id: int = Field(index=True)
 
 
+class JobLog(SQLModel, table=True):
+    __tablename__ = "job_logs"
+    id: int | None = Field(default=None, primary_key=True)
+    job_id: int = Field(index=True)
+    ts: int
+    level: str = "info"
+    progress: int | None = None
+    message: str
+
+
 class PanelUser(SQLModel, table=True):
     __tablename__ = "panel_users"
     id: int | None = Field(default=None, primary_key=True)
@@ -452,7 +462,7 @@ def database_initialized(db_key: str) -> bool:
 
 __all__ = [
     "TowerMeta", "Server", "ManagedClient", "ServerService", "Job", "JobLock",
-    "PanelUser", "PanelUserService", "CloudflareSetting", "ServerHistory",
+    "JobLog", "PanelUser", "PanelUserService", "CloudflareSetting", "ServerHistory",
     "Peer", "Sample", "Snapshot", "Event",
     "is_database_url", "sqlalchemy_url",
     "get_engine", "dispose_engine", "session_scope", "session_for", "row_dict",

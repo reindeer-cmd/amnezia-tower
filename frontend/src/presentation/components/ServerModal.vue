@@ -1,14 +1,46 @@
 <script setup lang="ts">
-import { reactive, watch } from "vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useServersStore } from "../../application/stores/servers";
 import { useWorkspaceStore } from "../../application/stores/workspace";
+import { formatLogTime } from "../../domain/format";
 import BaseModal from "./BaseModal.vue";
 import AppIcon from "./AppIcon.vue";
 
 const servers = useServersStore();
 const workspace = useWorkspaceStore();
 const router = useRouter();
+const logBox = ref<HTMLElement | null>(null);
+const jobPanel = ref<HTMLElement | null>(null);
+
+const showJobPanel = computed(() => servers.saving || !!servers.savingJob);
+const savingPct = computed(() => {
+  const job = servers.savingJob;
+  if (!job) return 0;
+  if (job.status === "success") return 100;
+  return Math.max(0, Math.min(100, Number(job.progress) || 0));
+});
+const jobHeadline = computed(() => {
+  const job = servers.savingJob;
+  if (!job) return servers.savingPhase || "Starting background job…";
+  if (job.status === "failed") return job.error || job.message || "Job failed";
+  return job.message || servers.savingPhase || "Working…";
+});
+
+watch(
+  () => servers.savingLogs.length,
+  async () => {
+    await nextTick();
+    const el = logBox.value;
+    if (el) el.scrollTop = el.scrollHeight;
+  },
+);
+
+watch(showJobPanel, async (show) => {
+  if (!show) return;
+  await nextTick();
+  jobPanel.value?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+});
 
 const form = reactive({
   name: "",
@@ -97,8 +129,9 @@ async function submit() {
 </script>
 
 <template>
-  <BaseModal :open="servers.modalOpen" :title="servers.editingServer ? 'Edit server' : 'Add server'" wide @close="servers.closeServerModal()">
+  <BaseModal :open="servers.modalOpen" :title="servers.editingServer ? 'Edit server' : 'Add server'" wide :closable="!servers.saving" @close="servers.closeServerModal()">
     <form class="form-grid" @submit.prevent="submit">
+      <fieldset class="form-fields form-span" :disabled="servers.saving">
       <label>Server name<input v-model="form.name" required placeholder="My Amnezia server" /></label>
       <label>SSH host / IP<input v-model="form.ssh_host" required placeholder="203.0.113.10" /></label>
       <label>SSH port<input v-model.number="form.ssh_port" type="number" min="1" max="65535" /></label>
@@ -133,13 +166,40 @@ async function submit() {
         <label class="check-label"><input v-model="provision.telegram_mt" type="checkbox" /> Telegram MTProxy</label>
         <label class="check-label"><input v-model="provision.cloudflare" type="checkbox" /> Cloudflare origin sync</label>
       </div>
+      </fieldset>
+
+      <div v-if="showJobPanel" ref="jobPanel" class="modal-job-panel form-span" :class="servers.savingJob?.status || 'running'">
+        <div class="modal-job-head">
+          <div class="modal-job-title">
+            <span class="k">{{ servers.savingPhase || "Background job" }}</span>
+            <b>{{ jobHeadline }}</b>
+          </div>
+          <span class="badge" :class="servers.savingJob?.status === 'failed' ? 'offline' : servers.savingJob?.status === 'success' ? 'online' : 'info'">
+            {{ servers.savingJob?.status === "failed" ? "Failed" : servers.savingJob?.status === "success" ? "Done" : servers.saving ? "Working" : "Finished" }}
+          </span>
+          <span class="job-pct">{{ savingPct }}%</span>
+        </div>
+        <div class="job-progress"><div class="job-progress-fill" :style="{ width: savingPct + '%' }"></div></div>
+        <div ref="logBox" class="job-log-panel">
+          <div v-if="!servers.savingLogs.length" class="hint">{{ servers.saving ? "Waiting for job output…" : "No log entries." }}</div>
+          <ol v-else class="job-log-list">
+            <li v-for="entry in servers.savingLogs" :key="entry.id" class="job-log-line" :class="`level-${entry.level}`">
+              <span class="job-log-time">{{ formatLogTime(entry.ts) }}</span>
+              <span v-if="entry.progress != null" class="job-log-progress">{{ entry.progress }}%</span>
+              <span class="job-log-msg">{{ entry.message }}</span>
+            </li>
+          </ol>
+        </div>
+      </div>
 
       <div v-if="servers.formError" class="form-error form-span"><AppIcon name="alert" :size="15" /> {{ servers.formError }}</div>
       <div class="modal-actions form-span">
-        <button type="button" class="ghost-btn" :disabled="servers.saving" @click="servers.closeServerModal()">Cancel</button>
+        <button type="button" class="ghost-btn" :disabled="servers.saving" @click="servers.closeServerModal()">
+          {{ servers.savingJob?.status === "failed" ? "Close" : "Cancel" }}
+        </button>
         <button type="submit" class="primary-btn" :disabled="servers.saving">
           <AppIcon :name="servers.saving ? 'refresh' : 'save'" :size="15" :class="{ spin: servers.saving }" />
-          {{ servers.saving ? servers.savingLabel || "Saving…" : servers.editingServer ? "Test & save" : "Test, save & provision" }}
+          {{ servers.saving ? `${servers.savingPhase || "Working"}${savingPct ? ` · ${savingPct}%` : "…"}` : servers.editingServer ? "Test & save" : "Test, save & provision" }}
         </button>
       </div>
     </form>

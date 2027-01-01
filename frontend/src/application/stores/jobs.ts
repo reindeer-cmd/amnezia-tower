@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { api } from "../../infrastructure/api";
-import type { Job, LockTarget } from "../../domain/types";
+import type { Job, JobLog, LockTarget } from "../../domain/types";
 
 export function jobLocks(job: Job): LockTarget[] {
   if (Array.isArray(job.locks) && job.locks.length) return job.locks;
@@ -12,6 +12,7 @@ type FinishedListener = (job: Job) => void;
 export const useJobsStore = defineStore("jobs", {
   state: () => ({
     jobs: [] as Job[],
+    logsByJob: {} as Record<number, JobLog[]>,
     loading: false,
     timer: 0 as number,
     lastStatuses: new Map<number, string>(),
@@ -96,7 +97,24 @@ export const useJobsStore = defineStore("jobs", {
         this.timer = 0;
       }
     },
-    async waitForJob(jobId: number, timeoutMs = 120000): Promise<Job> {
+    async loadLogs(jobId: number, _silent = false): Promise<JobLog[]> {
+      try {
+        const data = await api.jobs.logs(jobId);
+        const logs = data.logs || [];
+        const previous = this.logsByJob[jobId] || [];
+        if (logs.length >= previous.length) {
+          this.logsByJob = { ...this.logsByJob, [jobId]: logs };
+        }
+        return logs;
+      } catch {
+        return this.logsByJob[jobId] || [];
+      }
+    },
+    async waitForJob(
+      jobId: number,
+      timeoutMs = 120000,
+      onUpdate?: (job: Job) => void,
+    ): Promise<Job> {
       const start = Date.now();
       while (Date.now() - start < timeoutMs) {
         const data = await api.jobs.get(jobId);
@@ -104,6 +122,11 @@ export const useJobsStore = defineStore("jobs", {
         const idx = this.jobs.findIndex((j) => j.id === job.id);
         if (idx >= 0) this.jobs[idx] = { ...this.jobs[idx], ...job };
         else this.jobs.unshift(job);
+        try {
+          onUpdate?.(job);
+        } catch {
+          /* ignore progress callbacks */
+        }
         if (job.status === "success" || job.status === "failed") {
           this.lastStatuses.set(job.id, job.status);
           this._notifyFinished(job);
@@ -114,15 +137,24 @@ export const useJobsStore = defineStore("jobs", {
       }
       throw new Error(`Timed out waiting for job #${jobId}`);
     },
-    async submitAndWait(jobPromise: Promise<{ job: Job }>, timeoutMs = 120000): Promise<Job> {
+    async submitAndWait(
+      jobPromise: Promise<{ job: Job }>,
+      timeoutMs = 120000,
+      onUpdate?: (job: Job) => void,
+    ): Promise<Job> {
       const resp = await jobPromise;
       const job = resp.job;
       if (job) {
         this.jobs = [job, ...this.jobs.filter((j) => j.id !== job.id)];
         this.lastStatuses.set(job.id, job.status);
+        try {
+          onUpdate?.(job);
+        } catch {
+          /* ignore progress callbacks */
+        }
       }
       await this.refresh();
-      return this.waitForJob(job.id, timeoutMs);
+      return this.waitForJob(job.id, timeoutMs, onUpdate);
     },
   },
 });

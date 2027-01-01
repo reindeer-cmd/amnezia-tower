@@ -61,6 +61,21 @@ export function fullDate(tsSec?: number | null): string {
   return new Date(Number(tsSec) * 1000).toLocaleString();
 }
 
+export function formatLogTime(tsSec: number): string {
+  const d = new Date(Number(tsSec) * 1000);
+  if (Number.isNaN(d.getTime())) return "";
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay
+    ? d.toLocaleTimeString(undefined, { hour12: false })
+    : d.toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+}
+
 export function axisLabel(tsSec: number, rangeKey: string): string {
   const d = new Date(Number(tsSec) * 1000);
   if (rangeKey === "7d" || rangeKey === "30d") {

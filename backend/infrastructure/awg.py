@@ -17,6 +17,14 @@ CMD [""]
 """
 
 INSTALL_START_TEMPLATE = """#!/bin/bash
+# The AWG container is expected to use the bundled userspace Go daemon when the
+# host has no AmneziaWG kernel module. Setting WG_PROCESS_FOREGROUND=1 stops the
+# upstream Go daemon from printing a misleading "not required" banner.
+export WG_PROCESS_FOREGROUND=1
+export WG_QUICK_USERSPACE_IMPLEMENTATION=amneziawg-go
+mkdir -p /opt/amnezia/awg
+chmod 700 /opt/amnezia/awg 2>/dev/null || true
+chmod 600 /opt/amnezia/awg/awg0.conf /opt/amnezia/awg/wireguard_psk.key /opt/amnezia/awg/wireguard_server_public_key.key 2>/dev/null || true
 awg-quick down /opt/amnezia/awg/awg0.conf 2>/dev/null || true
 if [ -f /opt/amnezia/awg/awg0.conf ]; then awg-quick up /opt/amnezia/awg/awg0.conf; fi
 iptables -A INPUT -i awg0 -j ACCEPT 2>/dev/null || true
@@ -294,6 +302,7 @@ $SUDO docker exec -i "$C_NAME" sh -c 'cat > /opt/amnezia/awg/wireguard_server_pu
 $SUDO docker exec -i "$C_NAME" sh -c 'cat > /opt/amnezia/awg/wireguard_psk.key' <<'PSKEOF'
 {psk_file}PSKEOF
 $SUDO docker exec "$C_NAME" sh -c 'echo "[]" > /opt/amnezia/awg/clientsTable'
+$SUDO docker exec "$C_NAME" sh -c 'chmod 700 /opt/amnezia/awg; chmod 600 /opt/amnezia/awg/awg0.conf /opt/amnezia/awg/wireguard_psk.key /opt/amnezia/awg/wireguard_server_public_key.key 2>/dev/null || true'
 $SUDO docker restart "$C_NAME" >/dev/null
 sleep 1
 $SUDO docker exec "$C_NAME" awg show >/dev/null 2>&1 && echo RESTARTED_OK || true
@@ -355,6 +364,7 @@ set -e
 $SUDO docker exec "$C_NAME" cp /opt/amnezia/awg/awg0.conf /opt/amnezia/awg/awg0.conf.bak 2>/dev/null || true
 printf '%s' '{cfg_b64}' | base64 -d | $SUDO docker exec -i "$C_NAME" sh -c 'cat > /opt/amnezia/awg/awg0.conf'
 printf '%s' '{ct_b64}' | base64 -d | $SUDO docker exec -i "$C_NAME" sh -c 'cat > /opt/amnezia/awg/clientsTable'
+$SUDO docker exec "$C_NAME" sh -c 'chmod 700 /opt/amnezia/awg; chmod 600 /opt/amnezia/awg/awg0.conf 2>/dev/null || true'
 if $SUDO docker exec "$C_NAME" bash -c 'awg syncconf awg0 <(awg-quick strip /opt/amnezia/awg/awg0.conf)' >/dev/null 2>&1; then
   echo SYNC_OK
 else

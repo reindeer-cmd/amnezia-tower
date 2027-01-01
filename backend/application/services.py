@@ -69,8 +69,10 @@ class ServiceUseCases:
             raise AppError(f"Unsupported action: {action}", 400)
 
         def runner(ctx: JobContext) -> dict[str, Any]:
+            ctx.log(f"Server #{server_id} service {service}: action {action}")
             ctx.update(10, f"Running {action} on {service}…")
             result = ops.service_action(self.db_path, int(server_id), service, action)
+            ctx.log(f"Service {service} action {action} finished", level="success")
             ctx.update(95, "Finishing…")
             return result
 

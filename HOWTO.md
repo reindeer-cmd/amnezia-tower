@@ -131,8 +131,11 @@ inactive backend is left untouched.
      `~/.ssh` (mounted read-only into the tower container) and a forwarded SSH
      agent when available. No password is required or stored.
 4. Enter the remote container names (defaults: `amnezia-awg2` for AmneziaWG,
-   `amnezia-xray` for Xray) and save; the tower probes the server in a
-   background job.
+   `amnezia-xray` for Xray) and save. The modal shows live progress, the current
+   step and job log while SSH testing, saving and provisioning run in the
+   background. On failure the error and log stay visible so you can fix or retry
+   without losing what happened. Finished jobs keep their timestamped log
+   history under **Jobs → Log**.
 5. Use the server workspace tabs:
    - **Dashboard** — status, KPIs and collected history
    - **Services** — install/configure AmneziaWG, Xray, DNS, Telegram proxies,
@@ -507,6 +510,27 @@ DOCKER_CONTEXT=default docker compose ps
   `eval "$(ssh-agent -s)" && ssh-add ~/.ssh/id_ed25519` before `make start`.
 - Verify the server accepts the key from the host:
   `ssh -i ~/.ssh/id_ed25519 root@203.0.113.10`.
+
+### AmneziaWG logs show "Missing WireGuard (Amnezia VPN) kernel module"
+
+That is expected when the host does not have the AmneziaWG kernel module: the
+`amnezia-awg2` container falls back to the bundled Go userspace implementation
+(`amneziawg-go`) and AWG works normally. The tower keeps AWG config/key
+permissions private (`0700` directory, `0600` files), so the world-accessible
+warning is not expected after a reinstall or config write.
+
+### Xray install fails while downloading the release
+
+- Open **Jobs → Log** for the failed Xray install job; the Docker build output
+  is shown there.
+- The image build passes the selected archive via `--build-arg XZIP=...` from
+  the Xray service config. Confirm `release` is a valid upstream tag such as
+  `v26.10.31` and that the server can reach
+  `https://github.com/XTLS/Xray-core/releases/download/<release>/Xray-linux-64.zip`.
+- **Services → Xray core** supports RAW/XHTTP/mKCP transport, REALITY/TLS/None
+  security, flow, SNI/site, fingerprint, ALPN, XHTTP and mKCP tuning. Save
+  settings, then use **Apply config / restart** (or **Reinstall**) to write a
+  validated `server.json` and recreate the container.
 
 ### Empty UI / old code after edits
 

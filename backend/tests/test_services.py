@@ -36,6 +36,84 @@ def test_service_logs_explains_disabled_logging_driver(tower_db: str, monkeypatc
     assert "Reinstall" in result["logs"]
 
 
+def test_xray_service_config_update_and_validation(tower_db: str, monkeypatch) -> None:
+    sid = create_server(tower_db)
+    monkeypatch.setattr(
+        services,
+        "_probe_containers",
+        lambda server: {"docker": True, "docker_version": "29", "containers": {}},
+    )
+    cfg = services.update_server_service(
+        tower_db,
+        sid,
+        "xray",
+        {
+            "port": 8443,
+            "transport": "xhttp",
+            "security": "none",
+            "sni": "cdn.example.com",
+            "fingerprint": "chrome",
+            "xhttp_mode": "packet-up",
+            "xhttp_host": "edge.example.com",
+            "xhttp_path": "tunnel",
+            "xhttp_disable_grpc": False,
+        },
+    )
+    assert cfg["port"] == 8443
+    assert cfg["transport"] == "xhttp"
+    assert cfg["security"] == "none"
+    assert cfg["flow"] == ""
+    assert cfg["xhttp_path"] == "/tunnel"
+    assert cfg["xhttp_disable_grpc"] is False
+    fetched = services.get_server_service_config(tower_db, sid, "xray")
+    assert fetched["sni"] == "cdn.example.com"
+    all_services = services.get_server_services(tower_db, sid)
+    assert all_services["services"]["xray"]["config"]["transport"] == "xhttp"
+
+    with pytest.raises(AppError, match="REALITY is not supported"):
+        services.update_server_service(tower_db, sid, "xray", {"transport": "mkcp", "security": "reality"})
+    with pytest.raises(AppError, match="Xray port"):
+        services.update_server_service(tower_db, sid, "xray", {"port": 70000})
+
+
+def test_install_xray_core_dockerfile_and_config(tower_db: str, monkeypatch) -> None:
+    sid = create_server(tower_db)
+    services.update_server_service(tower_db, sid, "xray", {"port": 8443})
+    scripts: list[str] = []
+    probes = [
+        {"ok": False, "error": "Container 'amnezia-xray' not found"},
+        {"ok": True, "status": "ok", "port": 8443, "container_exists": True},
+    ]
+
+    def fake_remote(server, script, timeout=30):
+        scripts.append(script)
+        if len(scripts) == 1:
+            return (
+                "::UUID::\nuuid-test\n::PRIV::\npriv-test\n::PUB::\npub-test\n"
+                "::SID::\nshort-test\n::TLSFP::\n\n::EXISTING::\n\n::TABLE::\n\n::END::\n"
+            )
+        return "Up 1 second"
+
+    monkeypatch.setattr(services, "_ensure_docker", lambda server: None)
+    monkeypatch.setattr(services, "_run_remote", fake_remote)
+    monkeypatch.setattr(
+        services._xray_mod,
+        "_probe_xray_from_server",
+        lambda server: probes.pop(0),
+    )
+    result = services.install_xray_core(tower_db, sid, force=True)
+    assert result["ok"] is True
+    assert len(scripts) == 2
+    prepare, deploy = scripts
+    assert "ARG XZIP=Xray-linux-64.zip" in prepare
+    assert 'releases/download/v26.10.31/${XZIP}' in prepare
+    assert '--build-arg XZIP="$XZIP"' in prepare
+    assert 'if [ "reality" = "tls" ]; then' in prepare
+    assert "-test -format json -config /opt/amnezia/xray/server.new.json" in deploy
+    assert "-p 8443:8443/tcp -p 8443:8443/udp" in deploy
+    assert "docker network connect amnezia-dns-net" in deploy
+
+
 def test_telegram_web_install_detects_host_port_conflict(tower_db: str, monkeypatch) -> None:
     sid = create_server(tower_db)
     core._service_save_config(

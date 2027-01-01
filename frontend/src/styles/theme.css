@@ -998,3 +998,185 @@ body.modal-open {
 .auth-options .check-label input {
   width: auto;
 }
+
+/* -------------------------------------------------------------------------
+   Background job progress and persisted job logs
+   ------------------------------------------------------------------------- */
+.form-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 14px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.form-fields:disabled {
+  opacity: 0.68;
+}
+
+.form-fields:disabled input,
+.form-fields:disabled select {
+  cursor: not-allowed;
+}
+
+@media (max-width: 860px) {
+  .form-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+.modal-job-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--subtle-bg);
+}
+
+.modal-job-panel.failed {
+  border-color: rgba(190, 18, 60, 0.35);
+}
+
+.modal-job-panel.success {
+  border-color: rgba(4, 120, 87, 0.35);
+}
+
+.modal-job-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-job-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.modal-job-title .k {
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.modal-job-title b {
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.modal-job-panel .job-progress {
+  margin-top: 0;
+}
+
+.job-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 7px;
+}
+
+.job-footer .job-locks {
+  margin-top: 0;
+}
+
+.job-log-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.job-log-toggle.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.job-log-panel {
+  margin-top: 8px;
+  padding: 8px 9px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(2, 6, 14, 0.35);
+}
+
+.modal-job-panel .job-log-panel {
+  max-height: 180px;
+}
+
+[data-theme="light"] .job-log-panel {
+  background: #f8fafc;
+}
+
+.job-log-panel .hint {
+  margin: 0;
+}
+
+.job-log-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.job-log-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.job-log-time {
+  flex: none;
+  width: 62px;
+  color: var(--faint);
+}
+
+.job-log-progress {
+  flex: none;
+  width: 32px;
+  text-align: right;
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.job-log-msg {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.job-log-line.level-success .job-log-msg {
+  color: var(--green);
+}
+
+.job-log-line.level-warn .job-log-msg {
+  color: var(--amber);
+}
+
+.job-log-line.level-error .job-log-msg {
+  color: var(--red);
+}
+
+.icon-btn:disabled,
+.sidebar-add:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

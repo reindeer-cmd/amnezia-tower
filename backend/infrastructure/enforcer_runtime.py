@@ -39,10 +39,12 @@ def _container_file(container, path):
     return out if rc == 0 else ""
 
 
-def _write_container_file(container, path, content):
+def _write_container_file(container, path, content, mode=None):
     rc, _out, err = _docker(["exec", "-i", container, "sh", "-c", "cat > " + path], input_text=content)
     if rc != 0:
         raise RuntimeError("write %s in %s failed: %s" % (path, container, err.strip()[:200]))
+    if mode:
+        _docker(["exec", container, "chmod", str(mode), path])
 
 
 def _parse_marked_table(text):
@@ -454,7 +456,7 @@ def enforce_policy(policy, state=None, now=None):
                 if runtime["table_changed"]:
                     _write_container_file(container, "/opt/amnezia/awg/clientsTable", runtime["table"])
                 if runtime["cfg_changed"]:
-                    _write_container_file(container, "/opt/amnezia/awg/awg0.conf", runtime["config"])
+                    _write_container_file(container, "/opt/amnezia/awg/awg0.conf", runtime["config"], mode="600")
                 rc, _out, _err = _docker([
                     "exec", container, "bash", "-c",
                     "awg syncconf awg0 <(awg-quick strip /opt/amnezia/awg/awg0.conf)",
@@ -469,7 +471,7 @@ def enforce_policy(policy, state=None, now=None):
             try:
                 if runtime["cfg_changed"]:
                     _write_container_file(container, "/opt/amnezia/xray/server.json",
-                                          json.dumps(runtime["cfg"], indent=4))
+                                          json.dumps(runtime["cfg"], indent=4), mode="600")
                 if runtime["table_changed"]:
                     _write_container_file(container, "/opt/amnezia/xray/clientsTable", runtime["table"])
                 _docker(["restart", container])

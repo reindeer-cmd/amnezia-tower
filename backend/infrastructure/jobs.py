@@ -28,6 +28,41 @@ from . import orm
 
 _LOG = logging.getLogger("amnezia.jobs")
 ACTIVE_STATUSES = ("queued", "running")
+_LOG_LEVELS = {"info", "success", "warn", "error"}
+
+
+def _normalize_log_level(level: Any) -> str:
+    value = str(level or "info").strip().lower()
+    if value == "warning":
+        value = "warn"
+    return value if value in _LOG_LEVELS else "info"
+
+
+def _append_log(
+    session: Any,
+    job_id: int,
+    level: str,
+    message: str,
+    progress: int | None = None,
+) -> None:
+    msg = str(message if message is not None else "").strip()[:1000] or "—"
+    lvl = _normalize_log_level(level)
+    pct = None if progress is None else max(0, min(100, int(progress)))
+    last = session.exec(
+        select(orm.JobLog)
+        .where(orm.JobLog.job_id == int(job_id))
+        .order_by(orm.JobLog.id.desc())
+        .limit(1)
+    ).first()
+    if last is not None and last.message == msg and last.level == lvl and last.progress == pct:
+        return
+    session.add(orm.JobLog(
+        job_id=int(job_id),
+        ts=int(time.time()),
+        level=lvl,
+        progress=pct,
+        message=msg,
+    ))
 
 
 def _normalize_locks(
@@ -279,6 +314,7 @@ class JobStore:
                         target_key=lock_key,
                     ))
                 session.flush()
+                _append_log(session, job_id, "info", "Queued", 0)
                 finished_ids = session.exec(
                     select(orm.Job.id)
                     .where(orm.Job.status.in_(("success", "failed")))
@@ -287,6 +323,7 @@ class JobStore:
                 ).all()
                 old_ids = [int(x) for x in finished_ids if x is not None]
                 if old_ids:
+                    session.execute(delete(orm.JobLog).where(orm.JobLog.job_id.in_(old_ids)))
                     session.execute(delete(orm.Job).where(orm.Job.id.in_(old_ids)))
                 session.commit()
                 return job_id
@@ -302,17 +339,56 @@ class JobStore:
 
     def update_job(self, job_id: int, progress: int, message: str) -> None:
         progress = max(0, min(99, int(progress)))
+        message = str(message)[:500]
         with orm.session_scope(self.db_path) as session:
             job = session.get(orm.Job, int(job_id))
             if job is None:
                 return
             job.status = "running"
             job.progress = progress
-            job.message = str(message)[:500]
+            job.message = message
             if not job.started_at:
                 job.started_at = int(time.time())
             session.add(job)
+            _append_log(session, job_id, "info", message, progress)
             session.commit()
+
+    def log_job(
+        self,
+        job_id: int,
+        message: str,
+        level: str = "info",
+        progress: int | None = None,
+    ) -> None:
+        with orm.session_scope(self.db_path) as session:
+            job = session.get(orm.Job, int(job_id))
+            if job is None:
+                return
+            _append_log(session, job_id, level, message, progress)
+            session.commit()
+
+    def get_job_logs(self, job_id: int, limit: int = 500) -> list[dict[str, Any]]:
+        with orm.session_scope(self.db_path) as session:
+            job = session.get(orm.Job, int(job_id))
+            if job is None:
+                raise AppError("Job not found", 404)
+            rows = session.exec(
+                select(orm.JobLog)
+                .where(orm.JobLog.job_id == int(job_id))
+                .order_by(orm.JobLog.id.desc())
+                .limit(max(1, min(int(limit), 2000)))
+            ).all()
+            return [
+                {
+                    "id": int(row.id),
+                    "job_id": int(row.job_id),
+                    "ts": int(row.ts),
+                    "level": row.level,
+                    "progress": row.progress,
+                    "message": row.message,
+                }
+                for row in reversed(rows)
+            ]
 
     def finish_job(
         self,
@@ -360,6 +436,10 @@ class JobStore:
                     job.error = error
                 session.add(job)
                 recreated = False
+            if status == "success":
+                _append_log(session, job_id, "success", "Completed", 100)
+            else:
+                _append_log(session, job_id, "error", error or "Failed", int(job.progress or 0))
             session.execute(delete(orm.JobLock).where(orm.JobLock.job_id == int(job_id)))
             session.commit()
         if recreated:
@@ -378,8 +458,16 @@ class JobStore:
                     continue
                 job.status = "failed"
                 job.error = job.error or "Dashboard restarted while job was running"
+                job.message = job.error
                 job.finished_at = now
                 session.add(job)
+                _append_log(
+                    session,
+                    int(job.id),
+                    "error",
+                    job.error,
+                    int(job.progress or 0),
+                )
             if keep_job_id is not None:
                 session.execute(
                     delete(orm.JobLock).where(orm.JobLock.job_id != int(keep_job_id))
@@ -401,6 +489,11 @@ class JobContext:
     def update(self, progress: int, message: str) -> None:
         self.store.update_job(self.job_id, progress, message)
         self.logger.debug("job #%s progress=%s%% message=%s", self.job_id, int(progress), message)
+
+    def log(self, message: str, level: str = "info") -> None:
+        """Append a detail entry to the persisted job history without changing progress."""
+        self.store.log_job(self.job_id, message, level=level)
+        self.logger.debug("job #%s log [%s] %s", self.job_id, level, message)
 
     progress = update
 

@@ -136,7 +136,7 @@ poetry run python -m backend.main
   `alembic upgrade head` automatically at startup. `TOWER_SCHEMA_VERSION` lives
   in `backend/domain/constants.py` and must be incremented when schema changes;
   existing DB versions must never be lowered. `tower_meta` stores
-  `app_id = amnezia-tower` and `schema_version` (currently `4`).
+  `app_id = amnezia-tower` and `schema_version` (currently `5`).
 - **Background work:** SSH/server/service/user/config/database-import and
   Cloudflare deploy/test actions run through `JobService`/`JobStore`
   (`backend/application/jobs.py`, `backend/infrastructure/jobs.py`) and return
@@ -155,7 +155,11 @@ poetry run python -m backend.main
   `application/stores`, `presentation`) clean, use minimal inline `AppIcon`
   icons, support light/dark theme, and use the jobs store for jobs/locks.
 - **Server operations:** Use existing SSH helpers in
-  `backend/infrastructure/core.py` and preserve idempotent behavior. Never touch
+  `backend/infrastructure/core.py` and preserve idempotent behavior. Xray
+  service config fields mirror the Amnezia client
+  (`backend/infrastructure/xray.py` config helpers/install builder in
+  `services.py`); keep `server.json`, generated client configs and the UI form
+  in sync when adding mode fields. Never touch
   remote raw server users from panel user enforcement; the enforcer only manages
   users listed in `/opt/amnezia-tower/users.json`.
 - **Upstream references:** Link Amnezia projects using public global GitHub URLs

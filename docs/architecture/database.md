@@ -30,6 +30,8 @@ Schema creation and upgrades are owned by **Alembic**:
   (all tower tables, indexes, unique constraints)
 - `backend/migrations/versions/8f3c1b2d4e5a_add_server_ssh_auth.py` — adds
   `servers.ssh_auth` (`password` default or `key`) for local SSH-key auth
+- `backend/migrations/versions/a1b2c3d4e5f6_add_job_logs.py` — adds the
+  `job_logs` table for persistent background-job history
 - `backend/infrastructure/migrations.py` — startup runner used by the app
 
 On startup `orm.initialize_database()` calls `migrations.run_migrations()` to
@@ -59,7 +61,7 @@ starting workers.
 | Key | Value |
 |---|---|
 | `app_id` | `amnezia-tower` |
-| `schema_version` | current integer schema version (`4` at time of writing) |
+| `schema_version` | current integer schema version (`5` at time of writing) |
 
 - `initialize_database()` sets `app_id = amnezia-tower` and ensures
   `schema_version` is at least the running panel's `TOWER_SCHEMA_VERSION`
@@ -69,8 +71,8 @@ starting workers.
 - A database with a different `app_id` is rejected.
 - `alembic_version` tracks applied Alembic revisions independently of the
   compatibility marker `tower_meta.schema_version`.
-- Current schema version 4 adds `servers.ssh_auth` (following version 3's
-  `job_locks` table).
+- Current schema version 5 adds `job_logs` for persisted per-job log history
+  (following version 4's `servers.ssh_auth` and version 3's `job_locks`).
 
 ## ORM models
 
@@ -116,6 +118,11 @@ SQLModel table classes in `orm.py` mirror the tables below:
   target_key)` with composite primary key `(target_type, target_key)`. Rows are
   inserted atomically with the job and deleted when it finishes, enforcing
   exclusivity even for multi-lock jobs.
+- `job_logs` — append-only chronological job history (`id`, `job_id` indexed,
+  `ts`, `level`, optional `progress`, `message`). Rows are created for queued,
+  progress, custom detail, completion/failure and recovery events, preserved
+  for the running import job across a DB swap, and pruned when their job falls
+  outside the latest 200 finished jobs.
 
 ### Server history
 

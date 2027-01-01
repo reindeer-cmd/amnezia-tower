@@ -99,8 +99,11 @@ PostgreSQL) and edited via the server modal:
 - Client DNS (default `1.1.1.1, 8.8.8.8`)
 - Detected port/public key/subnet/tracker status (read/probe results)
 
-Service-specific settings (Cloudflare, Telegram, DNS) live in
-`server_services.config_json` and are edited in the Services tab.
+Service-specific settings (Xray modes, Cloudflare, Telegram, DNS) live in
+`server_services.config_json` and are edited in the Services tab. Xray config
+keys include `release`, `port`, `transport`, `security`, `flow`, `sni`,
+`fingerprint`, `alpn`, `xhttp_*`, and `mkcp_*` — see
+[protocols](protocols.md) for valid values and defaults.
 
 ## Server-side enforcer files
 

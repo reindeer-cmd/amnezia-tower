@@ -31,7 +31,7 @@ backend/
 ├── domain/          # pure contracts
 │   ├── models.py    # Pydantic request/action/response models
 │   ├── errors.py    # AppError
-│   └── constants.py # TOWER_APP_ID, TOWER_SCHEMA_VERSION (=4)
+│   └── constants.py # TOWER_APP_ID, TOWER_SCHEMA_VERSION (=5)
 ├── migrations/      # Alembic env.py, template, versioned migration files
 ├── infrastructure/  # adapters
 │   ├── orm.py       # SQLModel tables, SQLite/PostgreSQL engines/sessions
@@ -121,8 +121,13 @@ UI behavior:
   server dashboard KPIs (4-column grid), history metrics and charts align in
   consistent grids.
 - Background jobs tray/modal polls `/api/jobs`; `activeJobFor` checks every lock
-  in a job's `locks` array. Job waits are used for server/service/user/config/
-  DB/Cloudflare actions.
+  in a job's `locks` array. Jobs have persistent per-job logs
+  (`GET /api/jobs/{id}/logs`) shown in an expandable timeline in the jobs modal.
+  Job waits are used for server/service/user/config/DB/Cloudflare actions.
+- The Add/Edit server modal shows the live job phase, percentage, current
+  message and log lines while creating/updating/provisioning; inputs/close are
+  locked during the operation and failures keep the error/log visible for retry
+  or close.
 - Service logs use the synchronous `GET .../logs` endpoint: they load quickly,
   auto-refresh while the log panel is open, are cleared on service switch/unmount
   and are never persisted in jobs or the database.

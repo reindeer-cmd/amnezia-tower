@@ -58,7 +58,7 @@ function setHistoryRange(range: string) {
       <article class="card kpi">
         <div class="kpi-top"><span class="kpi-label">Xray users</span><AppIcon name="activity" :size="17" /></div>
         <div class="kpi-value">{{ xrayUsers }}</div>
-        <div class="kpi-sub">{{ xray.ok ? (cf.enabled && cf.config_ready ? "Cloudflare Worker" : "VLESS + REALITY") : "not installed" }}</div>
+        <div class="kpi-sub">{{ xray.ok ? (cf.enabled && cf.config_ready ? "Cloudflare Worker" : `VLESS + ${String(xray.security || "reality").toUpperCase()}`) : "not installed" }}</div>
       </article>
       <article class="card kpi">
         <div class="kpi-top"><span class="kpi-label">Services running</span><AppIcon name="layers" :size="17" /></div>

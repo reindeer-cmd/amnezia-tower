@@ -51,8 +51,9 @@
   - `logging.py`: console + rotating file logging (`LOG_LEVEL`, `LOG_DIR`,
     `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`).
   - `jobs.py`: SQLModel-backed `JobStore`/locks (`job_locks` PK enforces
-    exclusivity), progress, recovery, import-job fallback; low-level
-    compatibility `start_job()` used by adapters.
+    exclusivity), progress, persisted `job_logs` history (`JobContext.update`
+    and `.log`), recovery, import-job fallback; low-level compatibility
+    `start_job()` used by adapters.
   - `activity.py`: activity DB helpers (ORM), AWG dump parsing, Docker API
     fallback, overview/Prometheus metrics.
   - `core.py`: SSH helpers (`_run_ssh` with password/sshpass or local

@@ -2,10 +2,20 @@ export type Protocol = "awg" | "xray";
 export type ServiceId = "awg" | "xray" | "cloudflare" | "dns" | "telegram_mt" | "telegram_web";
 export type PanelServiceId = "awg" | "xray" | "telegram_mt" | "telegram_web";
 export type JobStatus = "queued" | "running" | "success" | "failed";
+export type JobLogLevel = "info" | "success" | "warn" | "error";
 
 export interface LockTarget {
   target_type: string;
   target_key: string;
+}
+
+export interface JobLog {
+  id: number;
+  job_id: number;
+  ts: number;
+  level: JobLogLevel;
+  progress?: number | null;
+  message: string;
 }
 
 export interface Job {
@@ -81,6 +91,21 @@ export interface XrayState {
   flow?: string;
   security?: string;
   fingerprint?: string;
+  network?: string;
+  transport?: string;
+  alpn?: string;
+  tls_fingerprint?: string;
+  xhttp_mode?: string;
+  xhttp_host?: string;
+  xhttp_path?: string;
+  xhttp_disable_grpc?: boolean;
+  xhttp_disable_sse?: boolean;
+  mkcp_tti?: string;
+  mkcp_mtu?: string;
+  mkcp_uplink_capacity?: string;
+  mkcp_downlink_capacity?: string;
+  mkcp_cwnd_multiplier?: string;
+  mkcp_max_sending_window?: string;
 }
 
 export interface ServerDetail {

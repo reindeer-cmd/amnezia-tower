@@ -46,7 +46,7 @@ Basic auth (`DASHBOARD_USER`/`DASHBOARD_PASSWORD`).
 | GET | `/api/servers/{id}/services` | All service statuses/configs |
 | GET | `/api/servers/{id}/services/{service}` | Service config + status |
 | GET | `/api/servers/{id}/services/{service}/logs` | Fast synchronous container logs (`{ok, service, container, logs}`); not a job, not persisted |
-| PATCH/POST | `/api/servers/{id}/services/{service}` | Update service config (`ServiceConfigUpdate`); synchronous local write checking server/service locks |
+| PATCH/POST | `/api/servers/{id}/services/{service}` | Update service config (`ServiceConfigUpdate`; includes Xray `release`, `port`, `transport`, `security`, `flow`, `sni`, `fingerprint`, `alpn`, `xhttp_*`, `mkcp_*`); synchronous local write checking server/service locks |
 | POST | `/api/servers/{id}/services/{service}/{action}` | 202 job: `install`, `configure`, `apply`, `reinstall`, `start`, `stop`, `restart`; Cloudflare also `deploy`, `test` (a `logs` POST remains for compatibility but returns immediately without persisting) |
 
 Service IDs: `awg`, `xray`, `cloudflare`, `dns`, `telegram_mt`, `telegram_web`.
@@ -87,6 +87,7 @@ plus AWG/Xray server/service targets for each remote assignment.
 |---|---|---|
 | GET | `/api/jobs?limit=N` | Recent jobs (limit clamped 1..200) |
 | GET | `/api/jobs/{id}` | Job details, all `locks`, and parsed `result` |
+| GET | `/api/jobs/{id}/logs?limit=N` | Persistent per-job log history (`{logs: [{id, job_id, ts, level, progress, message}]}`, chronological; limit clamped 1..2000) |
 
 Job objects contain `id`, `kind`, `target_type`, `target_key`, `target`,
 `action`, `status`, `progress`, `message`, `error`, timestamps, `locks`, and

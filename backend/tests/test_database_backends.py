@@ -93,7 +93,7 @@ def test_fresh_sqlite_runs_alembic_migrations_and_is_idempotent(tmp_path: Path) 
     engine = orm.get_engine(path)
     tables = set(inspect(engine).get_table_names())
     assert "alembic_version" in tables
-    assert {"servers", "jobs", "job_locks", "tower_meta"}.issubset(tables)
+    assert {"servers", "jobs", "job_locks", "job_logs", "tower_meta"}.issubset(tables)
 
     version_table = Table("alembic_version", MetaData(), autoload_with=engine)
     with engine.connect() as conn:

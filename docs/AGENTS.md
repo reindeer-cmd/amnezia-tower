@@ -20,7 +20,7 @@ Update the affected documentation in the same task, even for small changes:
 - User/quota/enforcer behavior -> [`operations/user-management.md`](operations/user-management.md)
 - Export/import/version rules -> [`operations/database-backup.md`](operations/database-backup.md)
 - Cloudflare behavior -> [`operations/cloudflare-worker.md`](operations/cloudflare-worker.md)
-- Deployment/Docker Compose/Makefile/frontend build/tests/logs -> [`operations/deployment.md`](operations/deployment.md)
+- Deployment/Docker Compose/Makefile/Poetry/frontend build/tests/logs -> [`operations/deployment.md`](operations/deployment.md)
 - Protocols/containers -> [`reference/protocols.md`](reference/protocols.md)
 - Upstream projects/links -> [`knowledge/amnezia-ecosystem.md`](knowledge/amnezia-ecosystem.md)
 - Known limits/workarounds -> [`knowledge/limitations.md`](knowledge/limitations.md) or `troubleshooting/`

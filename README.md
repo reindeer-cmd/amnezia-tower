@@ -48,12 +48,12 @@ See the feature documentation under [`docs/`](docs/README.md) for details.
 
 ## Quick start (Docker)
 
-The Docker image is self-contained: it creates a Python virtual environment and
-installs the runtime requirements plus `openssh-client`, `sshpass`, and
-`qrencode`, so the host needs Docker only.
+The Docker image is self-contained: it builds the Vue frontend, installs locked
+Python dependencies with Poetry into `/opt/venv`, and installs `openssh-client`,
+`sshpass`, and `qrencode`, so the host needs Docker only.
 
 ```bash
-make start             # or ./deploy.sh / docker compose up -d --build
+make start             # or docker compose up -d --build
 # open http://127.0.0.1:8080
 ```
 
@@ -65,12 +65,15 @@ make start             # build Vue frontend + image and start tower
 make logs              # follow container logs
 make health            # health check
 make stop              # stop tower (keeps data volume)
+make reset             # stop tower and delete its Docker data volume (fresh)
 make rebuild           # force rebuild/recreate
-make backend           # run FastAPI backend locally
-make backend-dev       # local FastAPI dev with autoreload
+make poetry-install    # poetry install
+make poetry-lock       # refresh poetry.lock
+make backend           # poetry run python -m backend.main
+make backend-dev       # poetry run uvicorn --reload --factory
 make frontend-build    # build Vue app into git-ignored static/
 make frontend-dev      # Vite dev server with /api proxy
-make test              # pytest
+make test              # poetry run pytest
 make typecheck         # vue-tsc
 ```
 
@@ -95,19 +98,22 @@ docker exec amnezia-vpn-dashboard tail -f /data/logs/amnezia-tower.log
 
 ## Tests and development
 
-For local development/tests, create and activate your own Python virtual
-environment (do not commit it or hardcode its name in the repo), install the
-development requirements, then run pytest:
+Python dependencies and the local virtualenv are managed with **Poetry**
+(`package-mode = false` — dependency/environment management only, no package
+build). Install Poetry, then:
 
 ```bash
-python3 -m venv <your-venv>
-source <your-venv>/bin/activate
-pip install -r requirements-dev.txt
-python -m pytest
+poetry install           # or: make poetry-install
+poetry run pytest        # or: make test
+poetry run python -m backend.main
 ```
 
+When dependencies change, update `pyproject.toml`, run `poetry lock`
+(`make poetry-lock`), and commit `poetry.lock`. Do not commit local virtualenvs.
+
 The tests are hermetic (temporary SQLite databases, mocked SSH/network); no
-Docker or real servers are needed.
+Docker or real servers are needed. Python dependency/venv management uses
+Poetry with `package-mode = false` (dependencies only, no Python package).
 
 ## Documentation map
 
@@ -130,8 +136,8 @@ Docker or real servers are needed.
 ```text
 AGENTS.md                 # agent/contributor workflow and docs-update rules
 Makefile                  # start/stop/logs/build/frontend/backend/test commands
-requirements.txt          # runtime dependencies (FastAPI, SQLModel, etc.)
-requirements-dev.txt      # runtime + pytest/httpx for local development
+pyproject.toml            # Poetry dependencies/groups + pytest config (package-mode=false)
+poetry.lock               # locked Python dependency graph
 backend/
   api/                    # FastAPI app factory, middleware, routers, dependencies
   application/            # use cases, JobService, activity service, workers
@@ -149,7 +155,7 @@ frontend/
   package.json / vite.config.ts
 static/                   # git-ignored build output generated from frontend/ (Docker builds it)
 docs/                     # categorized project knowledge base
-Dockerfile / docker-compose.yml / deploy.sh
+Dockerfile / docker-compose.yml
 clients.json              # empty alias override file
 ```
 

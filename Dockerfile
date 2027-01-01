@@ -10,10 +10,30 @@ RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
+FROM debian:bookworm-slim AS python-builder
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    VIRTUAL_ENV=/opt/venv \
+    PATH="/opt/venv/bin:$PATH"
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends python3 python3-venv ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m venv /opt/venv && \
+    /opt/venv/bin/pip install --no-cache-dir --upgrade pip poetry
+
+WORKDIR /app
+COPY pyproject.toml poetry.lock README.md ./
+RUN poetry config virtualenvs.create false && \
+    poetry install --only main --no-root --no-interaction --no-ansi
+
 FROM debian:bookworm-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    VIRTUAL_ENV=/opt/venv \
     PATH="/opt/venv/bin:$PATH"
 
 RUN apt-get update && \
@@ -26,18 +46,14 @@ RUN apt-get update && \
         ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
-RUN python3 -m venv /opt/venv
+COPY --from=python-builder /opt/venv /opt/venv
 
 WORKDIR /app
-COPY requirements.txt ./
-RUN /opt/venv/bin/pip install --no-cache-dir --upgrade pip && \
-    /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
-
 COPY clients.json ./
 COPY backend ./backend
 COPY --from=frontend-builder /build/static ./static
 
-RUN mkdir -p /data /data/logs
+RUN mkdir -p /data /data/logs 
 
 EXPOSE 8080
 

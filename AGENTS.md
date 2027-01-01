@@ -32,11 +32,11 @@ documentation.
      `AGENTS.md` file as well.
    - Docs must reflect the new behavior before considering the task complete.
 4. **Verify before finishing.**
-   - Run tests from your own Python virtual environment (install
-     `requirements-dev.txt`; each developer creates their own venv; do not
-     commit it):
+   - Run tests through Poetry (project uses Poetry dependency/venv management
+     with `package-mode = false`; do not commit local virtualenvs):
      ```bash
-     python -m pytest
+     poetry install
+     poetry run pytest
      ```
    - For backend/runtime/UI changes, rebuild and health-check Docker when
      possible:
@@ -52,8 +52,8 @@ documentation.
 .
 ├── AGENTS.md                 # this file
 ├── README.md                 # project overview/quick start
-├── requirements.txt          # runtime dependencies (FastAPI, SQLModel, DI, ...)
-├── requirements-dev.txt      # runtime + pytest/httpx
+├── pyproject.toml            # Poetry dependencies/groups + pytest config (no packaging)
+├── poetry.lock               # locked Python dependencies
 ├── backend/
 │   ├── api/                  # FastAPI factory, middleware, routers, DI deps
 │   ├── application/          # use cases, JobService, activity worker, workers
@@ -65,7 +65,6 @@ documentation.
 ├── backend/tests/            # pytest suite for the whole backend (see backend/tests/AGENTS.md)
 ├── docs/                     # categorized living knowledge base (see docs/AGENTS.md)
 ├── Makefile                  # start/stop/logs/build/frontend/backend/test commands
-├── deploy.sh                 # local: make start (Docker Compose)
 ├── Dockerfile / docker-compose.yml
 └── clients.json / clients.example.json
 ```
@@ -73,11 +72,16 @@ documentation.
 ## Commands
 
 ```bash
-# tests (run from your own virtual environment with requirements-dev.txt)
-python -m pytest
+# Poetry environment + tests (package-mode = false: dependencies only)
+poetry install
+poetry run pytest
+
+# or via Makefile
+make poetry-install
+make test
 
 # local deployment (Docker Compose builds Vue frontend + FastAPI image)
-make start                # or ./deploy.sh
+make start
 make logs
 make health
 
@@ -86,9 +90,10 @@ make frontend-install
 make frontend-build       # writes static/ (git-ignored)
 make frontend-dev         # Vite dev server proxying /api to the backend
 
-# backend local run (from your own venv)
-make backend              # python -m backend.main
-make backend-dev          # uvicorn --reload --factory
+# backend local run through Poetry
+make backend              # poetry run python -m backend.main
+make backend-dev          # poetry run uvicorn --reload --factory
+poetry run python -m backend.main
 ```
 
 ## Core conventions
@@ -142,14 +147,19 @@ make backend-dev          # uvicorn --reload --factory
 
 ## Development environment
 
-- The Docker image is self-contained: it builds a Python venv from
-  `requirements.txt` and installs `openssh-client`, `sshpass`, and `qrencode`; no
+- The Docker image is self-contained: a Poetry builder stage installs locked
+  main dependencies from `pyproject.toml`/`poetry.lock` into `/opt/venv`; the
+  runtime image also installs `openssh-client`, `sshpass`, and `qrencode`. No
   host Python setup is needed to run the panel.
-- For local development/testing, each developer creates their own virtual
-  environment and installs `requirements-dev.txt`; keep it untracked. Do not
-  hardcode a venv name or commit local environment selector files / venv folders.
-- Run a single uvicorn worker (`python3 -m backend.main`); background workers and
-  the job executor are in-process by design.
+- For local development/testing, install Poetry and run `poetry install`
+  (project is `package-mode = false` — Poetry manages dependencies/virtualenv,
+  not a Python package). Poetry creates/uses a developer-local virtualenv; do
+  not commit `.venv` or hardcode a venv name. Add/change dependencies only in
+  `pyproject.toml`, then run `poetry lock` (`make poetry-lock`) and commit
+  `poetry.lock`.
+- Run a single uvicorn worker (`poetry run python -m backend.main` or
+  `python3 -m backend.main` in the container); background workers and the job
+  executor are in-process by design.
 
 ## Safety and repository hygiene
 

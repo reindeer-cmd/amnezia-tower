@@ -11,18 +11,19 @@ servers over SSH. Do not run a dashboard container on the VPN servers.
 - Remote servers must have `python3` available for the installed offline user
   enforcer (used by the systemd timer/cron fallback).
 - The Docker image is self-contained: a frontend builder stage installs
-  Node.js/npm and builds the Vue 3/Vite app (`frontend/` → `/app/static`), then
-  the runtime stage creates `/opt/venv`, installs `requirements.txt` (FastAPI,
-  uvicorn, Pydantic, pydantic-settings, dependency-injector, SQLModel/SQLAlchemy),
-  and installs `openssh-client`, `sshpass`, `qrencode` on Debian bookworm-slim.
-  No host Python/Node setup is needed to run the panel with Docker.
+  Node.js/npm and builds the Vue 3/Vite app (`frontend/` → `/app/static`), a
+  Python builder stage uses **Poetry** to install locked main dependencies from
+  `pyproject.toml`/`poetry.lock` into `/opt/venv` (`package-mode = false`, no
+  package build), and the runtime stage installs `openssh-client`, `sshpass`,
+  `qrencode` on Debian bookworm-slim. No host Python/Node setup is needed to run
+  the panel with Docker.
 
 ## Local Docker deployment
 
 From the repository root:
 
 ```bash
-make start             # or ./deploy.sh / docker compose up -d --build
+make start             # or docker compose up -d --build
 # open http://127.0.0.1:8080
 ```
 
@@ -32,19 +33,36 @@ Useful Makefile commands (`make help` lists all):
 make start / up / tower   # build frontend+image and start Docker Compose
 make stop / down          # stop containers (keeps data volume)
 make restart              # restart containers
+make reset                # stop containers and DELETE the tower data volume (fresh)
 make rebuild              # rebuild and recreate
 make logs                 # follow container logs
 make logs-backend         # tail /data/logs/amnezia-tower.log in container
 make ps / health          # compose status / health check
 make shell                # shell inside container
-make backend              # run FastAPI backend locally
-make backend-dev          # local uvicorn --reload --factory
+make poetry-install       # poetry install
+make poetry-lock          # refresh poetry.lock
+make backend              # poetry run python -m backend.main
+make backend-dev          # poetry run uvicorn --reload --factory
 make frontend-install     # npm install in frontend/
 make frontend-build       # build Vue app into git-ignored static/
 make frontend-dev         # Vite dev server (proxies /api to :8080)
 make typecheck            # vue-tsc
 make test                 # pytest
 make compose-config       # validate/show Docker Compose config
+```
+
+`make` targets use `DOCKER_CONTEXT=default` by default so compose operates on
+the local Docker Engine socket; override with `DOCKER_CONTEXT=desktop-linux make
+start` if your tower runs under Docker Desktop. If `docker compose down` appears
+to do nothing, check `docker context show` and make sure you are using the same
+context as the running container.
+
+To start over with a completely fresh tower (removes the named Docker volume
+and all tower DB/log data):
+
+```bash
+make reset
+make start
 ```
 
 - Container: `amnezia-vpn-dashboard`, command `python3 -m backend.main`
@@ -80,17 +98,18 @@ The Docker image is self-contained and ready to run everything the panel needs,
 so the host does not need a special Python environment to run the Docker
 deployment.
 
-For local development/tests, each developer creates their own Python virtual
-environment (local environment selector files and venv folders are git-ignored).
-Use whatever environment name/location you prefer and do not hardcode it in the
-repository:
+Dependencies and the local Python virtual environment are managed with
+**Poetry** (`package-mode = false`; Poetry manages dependencies/venv only, not a
+Python package). Install Poetry, then:
 
 ```bash
-python3 -m venv <your-venv>
-source <your-venv>/bin/activate
-pip install -r requirements-dev.txt
-python -m pytest
+poetry install           # or make poetry-install
+poetry run pytest        # or make test
+poetry run python -m backend.main
 ```
+
+After changing dependencies in `pyproject.toml`, run `poetry lock`
+(`make poetry-lock`) and commit `poetry.lock`. Do not commit local virtualenvs
 
 Frontend development uses Node.js/npm (Vite builds into `../static`, git-ignored):
 

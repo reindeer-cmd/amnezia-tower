@@ -1,12 +1,15 @@
 # Amnezia Tower — developer and deployment commands
 SHELL := /usr/bin/env bash
-PYTHON ?= python3
+POETRY ?= poetry
 COMPOSE ?= docker compose
+# Tower runs on the local Docker Engine socket; override with DOCKER_CONTEXT=desktop-linux if needed.
+DOCKER_CONTEXT ?= default
+export DOCKER_CONTEXT
 CONTAINER ?= amnezia-vpn-dashboard
 
-.PHONY: help start up tower stop down restart build rebuild logs logs-backend ps health shell \
+.PHONY: help start up tower stop down reset restart build rebuild logs logs-backend ps health shell \
         frontend-install frontend-build frontend-dev typecheck \
-        backend backend-dev test compose-config deploy clean
+        poetry-install poetry-lock backend backend-dev test compose-config deploy clean
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_.-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -27,6 +30,9 @@ stop: ## Stop the tower containers
 	$(COMPOSE) down
 
 down: stop ## Alias for stop
+
+reset: ## Stop tower and delete its Docker data volume (fresh database/logs)
+	$(COMPOSE) down -v --remove-orphans
 
 restart: ## Restart the tower containers
 	$(COMPOSE) restart
@@ -49,6 +55,12 @@ shell: ## Open a shell inside the running tower container
 compose-config: ## Validate and print the resolved Docker Compose config
 	$(COMPOSE) config
 
+poetry-install: ## Install Python dependencies into the Poetry virtualenv
+	$(POETRY) install
+
+poetry-lock: ## Refresh poetry.lock after pyproject.toml changes
+	$(POETRY) lock
+
 frontend-install: ## Install frontend dependencies locally (Node.js/npm required)
 	cd frontend && npm install --no-audit --no-fund
 
@@ -61,14 +73,14 @@ frontend-dev: ## Run the Vite dev server (proxies /api to the local backend)
 typecheck: ## Type-check the Vue/TypeScript frontend
 	cd frontend && npm run typecheck
 
-backend: ## Run the FastAPI backend locally (from your Python virtualenv)
-	$(PYTHON) -m backend.main
+backend: ## Run the FastAPI backend locally through Poetry
+	$(POETRY) run python -m backend.main
 
-backend-dev: ## Run the FastAPI backend locally with autoreload
-	$(PYTHON) -m uvicorn backend.api.app:create_app --factory --reload --host $${DASHBOARD_HOST:-127.0.0.1} --port $${DASHBOARD_PORT:-8080}
+backend-dev: ## Run the FastAPI backend locally through Poetry with autoreload
+	$(POETRY) run uvicorn backend.api.app:create_app --factory --reload --host $${DASHBOARD_HOST:-127.0.0.1} --port $${DASHBOARD_PORT:-8080}
 
-test: ## Run backend tests with pytest
-	$(PYTHON) -m pytest
+test: ## Run backend tests through Poetry
+	$(POETRY) run pytest
 
 deploy: start ## Deploy the tower via Docker Compose
 

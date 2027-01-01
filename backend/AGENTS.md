@@ -94,8 +94,8 @@
 
 ## Testing and safety
 
-- Install `requirements-dev.txt` in your own local virtual environment and run
-  `python -m pytest`.
+- Install dependencies with Poetry (`poetry install`; project uses
+  `package-mode = false`) and run `poetry run pytest` (or `make test`).
 - All backend tests live in `backend/tests/`: `test_api.py` (FastAPI/DI/jobs/
   locks/logging), `test_activity.py` (parsing/scraping/overview/metrics),
   `test_management.py` (AWG/Xray/Cloudflare helpers), and

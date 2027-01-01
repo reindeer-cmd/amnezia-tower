@@ -10,11 +10,12 @@
 
 ## Rules
 
-- Use **pytest** (plus FastAPI `TestClient`/httpx). Install `requirements-dev.txt`
-  into your own untracked virtual environment; do not commit the venv.
-- Run from the repository root in your local virtual environment:
+- Use **pytest** (plus FastAPI `TestClient`/httpx), managed by **Poetry**
+  (`package-mode = false`; dependencies in `pyproject.toml`/`poetry.lock`).
+- Run from the repository root through Poetry (or `make test`):
   ```bash
-  python -m pytest
+  poetry install
+  poetry run pytest
   ```
 - Tests must be hermetic: use pytest `tmp_path`/`TemporaryDirectory` SQLite
   databases initialized via `backend.infrastructure.orm.initialize_database()`
@@ -43,7 +44,7 @@
 - If test commands, coverage scope, fixtures, or behavior change, update the
   affected docs (`docs/README.md`, `docs/operations/deployment.md`, and the
   feature page) in the same change.
-- Keep docs examples in sync with actual test commands (`python -m pytest`) and
+- Keep docs examples in sync with actual test commands (`poetry run pytest`) and
   test file names.
 - Do not write runtime data, `.db` files, `__pycache__`, `.pytest_cache`, or
   secrets into Git; `.gitignore` covers them but keep the tree clean.

@@ -11,7 +11,15 @@ Set secrets through environment/compose overrides, never commit them. A local
 |---|---|---|
 | `DASHBOARD_HOST` | `0.0.0.0` | HTTP bind address inside container |
 | `DASHBOARD_PORT` | `8080` | HTTP port |
-| `DASHBOARD_DB` | `/data/activity.db` | SQLite database path |
+| `DASHBOARD_DB_BACKEND` | `sqlite` | Database backend: `sqlite` or `postgres` |
+| `DASHBOARD_DB` | `/data/activity.db` | SQLite database path (or full SQLAlchemy URL) |
+| `DASHBOARD_DATABASE_URL` | unset | Optional full SQLAlchemy URL; overrides backend switch/component settings when set |
+| `POSTGRES_HOST` | `postgres` | PostgreSQL host |
+| `POSTGRES_PORT` | `5432` | PostgreSQL port |
+| `POSTGRES_DB` | `amnezia_tower` | PostgreSQL database name |
+| `POSTGRES_USER` | `amnezia` | PostgreSQL user |
+| `POSTGRES_PASSWORD` | `amnezia` | PostgreSQL password (set via `.env`/env; never commit real values) |
+| `POSTGRES_HOST_PORT` | `5433` | Host port published by Compose for PostgreSQL on `127.0.0.1` (compose interpolation only) |
 | `AWG_CONTAINERS` | `amnezia-awg2` | Comma-separated AWG container names for local/Docker monitoring fallback |
 | `AWG_DUMP_COMMAND` | unset | Optional local shell command printing `awg show all dump` |
 | `AWG_CLIENTS_COMMAND` | unset | Optional command printing Amnezia `clientsTable` JSON |
@@ -38,6 +46,28 @@ path cannot be created (in which case a warning is logged and console logging
 continues). In Docker the log file lives in the named volume at
 `/data/logs/amnezia-tower.log` by default.
 
+### Database selection examples
+
+```bash
+# SQLite (default)
+DASHBOARD_DB_BACKEND=sqlite DASHBOARD_DB=/data/activity.db
+
+# PostgreSQL via component variables
+DASHBOARD_DB_BACKEND=postgres \
+  POSTGRES_HOST=postgres POSTGRES_PORT=5432 \
+  POSTGRES_DB=amnezia_tower POSTGRES_USER=amnezia POSTGRES_PASSWORD=change-me
+
+# Explicit URL override (masks password in logs/API)
+DASHBOARD_DATABASE_URL='postgresql+psycopg://amnezia:change-me@postgres:5432/amnezia_tower'
+```
+
+`DASHBOARD_DB_BACKEND` accepts `sqlite`/`sqlite3` or
+`postgres`/`postgresql`/`psql`/`pg` (aliases are normalized). Invalid values
+fail configuration validation at startup. Compose sets `POSTGRES_PORT=5432` for
+the tower container so the host publishing port is controlled separately with
+`POSTGRES_HOST_PORT`. See [`HOWTO.md`](../../HOWTO.md) for complete setup/run
+steps and backend switching.
+
 ### `clients.json`
 
 Optional manual peer aliases (highest priority over server `clientsTable`):
@@ -53,7 +83,8 @@ Optional manual peer aliases (highest priority over server `clientsTable`):
 
 ## Server fields
 
-Per-server settings are stored in SQLite and edited via the server modal:
+Per-server settings are stored in the configured database (SQLite or
+PostgreSQL) and edited via the server modal:
 
 - SSH host/port/user/password
 - AWG container (default `amnezia-awg2`)

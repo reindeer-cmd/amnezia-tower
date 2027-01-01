@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useActivityStore } from "../../application/stores/activity";
+import { useServersStore } from "../../application/stores/servers";
 import { RANGES, REFRESH_OPTIONS } from "../../domain/constants";
 import { formatBytes, formatNumber, fullDate, initials, relTime } from "../../domain/format";
 import AppIcon from "../components/AppIcon.vue";
@@ -8,6 +9,9 @@ import LineChart from "../components/LineChart.vue";
 import Sparkline from "../components/Sparkline.vue";
 
 const activity = useActivityStore();
+const servers = useServersStore();
+const hasServers = computed(() => servers.servers.length > 0);
+const checkingServers = computed(() => servers.loading && !servers.servers.length && !servers.error);
 const data = computed(() => activity.data);
 const server = computed(() => data.value?.server);
 const summary = computed(() => data.value?.summary);
@@ -24,12 +28,24 @@ function onRefreshSelect(event: Event) {
   activity.setRefreshMs(Number((event.target as HTMLSelectElement).value) || 0);
 }
 function onVisibility() {
-  if (!document.hidden) activity.load(false);
+  if (!document.hidden && hasServers.value) activity.load(false);
 }
 
+watch(
+  () => hasServers.value,
+  (has) => {
+    if (has) {
+      if (!activity.timer) activity.start();
+    } else if (!servers.loading) {
+      activity.reset();
+    }
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
-  activity.start();
   document.addEventListener("visibilitychange", onVisibility);
+  if (!servers.servers.length && !servers.loading) servers.load();
 });
 onBeforeUnmount(() => {
   activity.stop();
@@ -39,6 +55,28 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="view activity-view">
+    <div v-if="checkingServers" class="card empty-card">
+      <AppIcon name="refresh" :size="18" class="spin" /> Checking servers…
+    </div>
+    <template v-else-if="!hasServers">
+      <div v-if="servers.error" class="banner" role="alert">
+        <AppIcon name="alert" :size="16" /> Failed to load servers: {{ servers.error }}
+      </div>
+      <article class="card empty-card add-server-empty">
+        <AppIcon name="server" :size="26" />
+        <h2>No servers yet</h2>
+        <p>Add a server over SSH to start collecting activity and showing the overview.</p>
+        <div class="add-server-actions">
+          <button class="primary-btn" @click="servers.openServerModal()">
+            <AppIcon name="plus" :size="15" /> Add server
+          </button>
+          <button class="ghost-btn" :disabled="servers.loading" @click="servers.load()">
+            <AppIcon name="refresh" :size="15" :class="{ spin: servers.loading }" /> Refresh
+          </button>
+        </div>
+      </article>
+    </template>
+    <template v-else>
     <div class="view-head view-toolbar">
       <div class="view-context muted">
         <AppIcon name="activity" :size="14" />
@@ -243,5 +281,6 @@ onBeforeUnmount(() => {
     </template>
     <div v-else class="card empty-card">Waiting for activity data…</div>
     <footer class="footer">{{ footer }}</footer>
+    </template>
   </div>
 </template>

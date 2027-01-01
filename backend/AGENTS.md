@@ -36,11 +36,18 @@
   - `errors.py`: `AppError` with HTTP status.
   - `constants.py`: `TOWER_APP_ID`, `TOWER_SCHEMA_VERSION`.
 - **`backend/infrastructure/`** — adapters.
-  - `orm.py`: SQLModel table models, engine/session helpers, idempotent
-    initialization/migrations. **All data access uses SQLModel/SQLAlchemy
-    sessions; do not write raw SQL data queries.** Only SQLite connection
-    PRAGMAs/DDL migrations and the backup API may use driver calls.
-  - `config.py`: pydantic-settings `Settings` (all env vars).
+  - `orm.py`: SQLModel table models, SQLite/PostgreSQL engine/session helpers,
+    tower metadata initialization and PostgreSQL sequence reset. **All data
+    access uses SQLModel/SQLAlchemy sessions; do not write raw SQL data
+    queries.** Only connection PRAGMAs, Alembic DDL migrations, the SQLite
+    backup API and PostgreSQL sequence maintenance may use driver calls.
+  - `migrations.py` + `../migrations/versions/`: Alembic runner (startup + CLI)
+    and versioned migration files. Schema changes require a reviewed Alembic
+    migration and bumping `TOWER_SCHEMA_VERSION`; legacy pre-Alembic DBs are
+    adopted/stamped once.
+  - `config.py`: pydantic-settings `Settings` (all env vars, including
+    `DASHBOARD_DB_BACKEND=sqlite|postgres`, `DASHBOARD_DB`,
+    `DASHBOARD_DATABASE_URL`, `POSTGRES_*`).
   - `logging.py`: console + rotating file logging (`LOG_LEVEL`, `LOG_DIR`,
     `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`).
   - `jobs.py`: SQLModel-backed `JobStore`/locks (`job_locks` PK enforces
@@ -50,7 +57,8 @@
     fallback, overview/Prometheus metrics.
   - `core.py`: SSH helpers (`_run_ssh`, `_header`, `_sh_quote`), validation,
     QR/`vpn://` encoding, service config helpers (ORM). Do not lower
-    `TOWER_SCHEMA_VERSION`; add idempotent migrations in `orm.py`.
+    `TOWER_SCHEMA_VERSION`; add Alembic migrations under
+    `backend/migrations/versions/` for schema changes.
   - `awg.py`, `xray.py`: protocol probes/install/raw user CRUD/config generation.
   - `servers.py`: server CRUD/detail, raw user dispatch, remote monitor.
   - `services.py`: per-server service status/actions, fast `service_logs()` (no DB persistence),
@@ -61,8 +69,9 @@
     quota reconciliation, job runner factories.
   - `tracker.py`: tower-side per-server SSH collection into `server_history` and
     history query.
-  - `database.py`: tower DB metadata/validation, SQLite backup export, validated
-    import (reject non-tower and lower schema versions).
+  - `database.py`: tower DB metadata/validation, portable SQLite snapshot export
+    (SQLite backup or PostgreSQL row copy), validated import into SQLite or
+    PostgreSQL (reject non-tower and lower schema versions).
   - `enforcement.py`: build policy snapshot + install/push enforcer via SSH.
   - `enforcer_runtime.py`: standalone stdlib script copied to servers; must stay
     stdlib-only and runnable as a script (`python3 user-enforcer.py`). Only
@@ -97,12 +106,16 @@
 - Install dependencies with Poetry (`poetry install`; project uses
   `package-mode = false`) and run `poetry run pytest` (or `make test`).
 - All backend tests live in `backend/tests/`: `test_api.py` (FastAPI/DI/jobs/
-  locks/logging), `test_activity.py` (parsing/scraping/overview/metrics),
-  `test_management.py` (AWG/Xray/Cloudflare helpers), and
-  `test_tower_features.py` (DB portability/tracker/enforcement).
+  locks/logging), `test_database_backends.py` (backend selection, Alembic
+  migrations, legacy adoption, optional PostgreSQL integration via
+  `TOWER_TEST_POSTGRES_URL`), `test_activity.py`
+  (parsing/scraping/overview/metrics), `test_management.py`
+  (AWG/Xray/Cloudflare helpers), and `test_tower_features.py` (DB
+  portability/tracker/enforcement).
 - Add pytest tests for new backend behavior using temporary SQLite DBs,
   FastAPI `TestClient`, mocks, and pure functions; never use real servers,
-  passwords, tokens, private keys, or real IPs in tests.
+  passwords, tokens, private keys, or real IPs in tests. Schema changes must be
+  reflected in a new Alembic migration under `backend/migrations/versions/`.
 - Raise `AppError` for expected failures with appropriate HTTP status; avoid
   leaking secrets in errors/API responses (`_server_public` strips passwords,
   Cloudflare public view strips tokens).

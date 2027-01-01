@@ -6,8 +6,10 @@ servers. The panel runs on the operator machine (default
 dashboard container.
 
 The backend is a **FastAPI** application built with **Pydantic v2**,
-**SQLModel/SQLAlchemy** over SQLite, and a **dependency-injector** application
-container. It is organized into clean layers:
+**SQLModel/SQLAlchemy** over **SQLite or PostgreSQL** (selected with
+`DASHBOARD_DB_BACKEND`), **Alembic** schema migrations, and a
+**dependency-injector** application container. It is organized into clean
+layers:
 
 ```text
 backend/
@@ -30,9 +32,11 @@ backend/
 │   ├── models.py    # Pydantic request/action/response models
 │   ├── errors.py    # AppError
 │   └── constants.py # TOWER_APP_ID, TOWER_SCHEMA_VERSION (=3)
+├── migrations/      # Alembic env.py, template, versioned migration files
 ├── infrastructure/  # adapters
-│   ├── orm.py       # SQLModel tables, engines/sessions, migrations
-│   ├── config.py    # pydantic-settings Settings
+│   ├── orm.py       # SQLModel tables, SQLite/PostgreSQL engines/sessions
+│   ├── migrations.py# Alembic runner + legacy DB adoption
+│   ├── config.py    # pydantic-settings Settings (DB backend select)
 │   ├── logging.py   # console + rotating file logging
 │   ├── jobs.py      # JobStore persistence/locks + compatibility start_job
 │   ├── core.py      # SSH helpers, validation, config encoding, service config helpers
@@ -58,10 +62,11 @@ override providers on the container.
   `DASHBOARD_HOST:DASHBOARD_PORT`. Run a single worker: background workers and
   the job executor are in-process. OpenAPI is available at `/docs`, `/redoc`, and
   `/openapi.json` (protected by Basic auth when `DASHBOARD_PASSWORD` is set).
-- **Lifespan:** initializes/upgrades the SQLite schema and tower metadata
-  (`backend/infrastructure/orm.py`), marks stale jobs failed and clears locks,
-  then starts the background workers (unless disabled for tests). On shutdown it
-  stops workers and shuts down the job executor.
+- **Lifespan:** applies Alembic migrations for the active SQLite/PostgreSQL
+  backend and ensures tower metadata (`backend/infrastructure/orm.py`,
+  `migrations.py`), marks stale jobs failed and clears locks, then starts the
+  background workers (unless disabled for tests). On shutdown it stops workers
+  and shuts down the job executor.
 - **HTTP:** FastAPI routers validate Pydantic request models, call application
   use cases, and return typed envelopes or `202 {"job": ...}`. Application
   `AppError` exceptions map to `{"error": ...}` with their
@@ -103,6 +108,9 @@ UI behavior:
 
 - Light/dark theme toggle persisted in `localStorage`; minimal inline SVG icons
   via `AppIcon`; responsive sidebar/workspace layouts.
+- Overview (`/activity`) only polls and renders activity data when at least one
+  server exists. With no servers configured it shows an add-server empty state
+  (and stops/resets activity polling) instead of the overview/collector error.
 - Tower database card uses aligned stat/action columns on the Servers page;
   server dashboard KPIs (4-column grid), history metrics and charts align in
   consistent grids.
@@ -111,7 +119,7 @@ UI behavior:
   DB/Cloudflare actions.
 - Service logs use the synchronous `GET .../logs` endpoint: they load quickly,
   auto-refresh while the log panel is open, are cleared on service switch/unmount
-  and are never persisted in jobs or SQLite.
+  and are never persisted in jobs or the database.
 - Service forms auto-save pending Cloudflare/Telegram MT/Telegram Web settings
   before install/deploy/test actions; Telegram Web validates hostname + ACME
   email and surfaces port conflicts (e.g. Xray on 443) inline.
@@ -126,10 +134,10 @@ UI behavior:
    server/service/config mutations run as background jobs.
 4. The server tracker polls all servers and writes snapshots to
    `server_history`; the server dashboard renders latest metrics + 24h history.
-5. Panel users are stored in SQLite and synced to real AWG peers/Xray UUIDs in
-   background jobs. Jobs lock the panel user plus affected AWG/Xray
-   server/service targets. After sync the tower pushes an offline enforcement
-   policy to each affected server.
+5. Panel users are stored in the configured database (SQLite or PostgreSQL)
+   and synced to real AWG peers/Xray UUIDs in background jobs. Jobs lock the
+   panel user plus affected AWG/Xray server/service targets. After sync the
+   tower pushes an offline enforcement policy to each affected server.
 6. Each server's enforcer timer applies disabled/expiry/AWG data-limit rules
    locally even if the tower is offline.
 7. Long-running actions return `202 {"job": ...}` with `locks`; the UI polls

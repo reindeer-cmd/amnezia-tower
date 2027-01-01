@@ -274,6 +274,8 @@ class DatabaseInfo(ApiModel):
     current_schema_version: int
     compatible: bool
     filename: str | None = None
+    backend: str = "sqlite"
+    location: str | None = None
 
 
 class DatabaseEnvelope(ApiModel):

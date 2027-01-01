@@ -56,5 +56,12 @@ export const useActivityStore = defineStore("activity", {
         this.timer = 0;
       }
     },
+    reset() {
+      this.stop();
+      this.data = null;
+      this.error = "";
+      this.loading = false;
+      this.lastUpdated = null;
+    },
   },
 });

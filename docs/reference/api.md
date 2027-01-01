@@ -96,9 +96,9 @@ Job objects contain `id`, `kind`, `target_type`, `target_key`, `target`,
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/db` | `app_id`, `schema_version`, `current_schema_version`, compatibility |
-| GET | `/api/db/export` | Download consistent validated SQLite snapshot (checks database lock) |
-| POST | `/api/db/import` | Raw SQLite body; validates then starts exclusive import job (`202 {"job": ...}`) |
+| GET | `/api/db` | `app_id`, `schema_version`, `current_schema_version`, compatibility, `backend` (`sqlite`/`postgres`), `filename`, password-masked `location` |
+| GET | `/api/db/export` | Download consistent validated portable SQLite snapshot from the active SQLite or PostgreSQL backend (checks database lock) |
+| POST | `/api/db/import` | Raw SQLite snapshot body; validates then applies it to the active backend via an exclusive import job (`202 {"job": ...}`) |
 
 ## Cloudflare
 

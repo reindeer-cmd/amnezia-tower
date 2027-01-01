@@ -17,16 +17,21 @@
   poetry install
   poetry run pytest
   ```
-- Tests must be hermetic: use pytest `tmp_path`/`TemporaryDirectory` SQLite
-  databases initialized via `backend.infrastructure.orm.initialize_database()`
-  or `create_app(settings=Settings(...), start_workers=False)`, and mock SSH/
+- Tests must be hermetic by default: use pytest `tmp_path`/`TemporaryDirectory`
+  SQLite databases initialized via
+  `backend.infrastructure.orm.initialize_database()` or
+  `create_app(settings=Settings(...), start_workers=False)`, and mock SSH/
   network/remote adapters. Never connect to real servers or use real
-  credentials/tokens/private keys/IPs.
+  credentials/tokens/private keys/IPs. The PostgreSQL integration test in
+  `test_database_backends.py` is skipped unless `TOWER_TEST_POSTGRES_URL` points
+  at a throwaway database (it resets tower tables).
 - Use documentation placeholder hosts (`203.0.113.10`, `198.51.100.20`) and
   synthetic keys/names (`alice`, `test-user`, etc.).
 - Test areas:
   - `test_api.py` — FastAPI routes, Pydantic validation, Basic auth, job locks/
     conflicts, DI container, logging env/path
+  - `test_database_backends.py` — `DASHBOARD_DB_BACKEND` selection/URL building,
+    Alembic migrations/legacy adoption, optional PostgreSQL round-trip test
   - `test_activity.py` — AWG activity parsing/scrape/overview/metrics
   - `test_management.py` — AWG/Xray/Cloudflare config helpers
   - `test_tower_features.py` — DB metadata/export/import validation, tracker
@@ -37,7 +42,8 @@
   operation adapter/use case. Job tests should release blocking events in
   `finally` blocks so executor threads do not leak.
 - Application data access uses the SQLModel ORM; tests should use ORM sessions
-  or API helpers rather than adding raw SQL queries.
+  or API helpers rather than adding raw SQL queries (schema inspection/drop and
+  test cleanup DDL are the only exceptions).
 
 ## After every edit
 

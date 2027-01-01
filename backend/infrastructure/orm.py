@@ -1,7 +1,10 @@
-"""SQLModel ORM schema, SQLite engine/session management and migrations.
+"""SQLModel ORM schema, database engine/session management and migrations.
 
-All application data access goes through these models and SQLAlchemy sessions;
-there are no raw SQL data queries in the backend modules.
+Supports SQLite (default path or ``sqlite://`` URL) and PostgreSQL
+(``postgresql+psycopg://`` URL) through the same ORM models. All application
+data access goes through these models and SQLAlchemy sessions; there are no raw
+SQL data queries in the backend modules. Schema creation/upgrades are owned by
+Alembic migrations in ``backend/migrations``.
 """
 from __future__ import annotations
 
@@ -11,7 +14,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from sqlalchemy import Index, UniqueConstraint, event, inspect
+from sqlalchemy import Index, Integer, UniqueConstraint, event, func, inspect, text
+from sqlalchemy import select as sa_select
 from sqlalchemy.engine import Engine
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
@@ -252,58 +256,90 @@ _ENGINES_LOCK = threading.Lock()
 _INITIALIZED: set[str] = set()
 
 
-def _path_key(db_path: str) -> str:
-    return os.path.abspath(db_path)
+def is_database_url(db_key: str) -> bool:
+    """True when ``db_key`` is a SQLAlchemy URL instead of a SQLite path."""
+    return "://" in str(db_key)
+
+
+def sqlalchemy_url(db_key: str) -> str:
+    """Return a SQLAlchemy URL for either a SQLite path or an explicit URL."""
+    text_key = str(db_key)
+    if is_database_url(text_key):
+        return text_key
+    return f"sqlite:///{os.path.abspath(text_key)}"
+
+
+def _engine_key(db_key: str) -> str:
+    if is_database_url(db_key):
+        return str(db_key)
+    return os.path.abspath(str(db_key))
 
 
 def _connect_args() -> dict[str, object]:
     return {"check_same_thread": False, "timeout": 15}
 
 
-def get_engine(db_path: str) -> Engine:
-    path = _path_key(db_path)
+def _attach_sqlite_pragmas(engine: Engine) -> None:
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragmas(dbapi_connection, _connection_record) -> None:  # type: ignore[no-untyped-def]
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=8000")
+        finally:
+            cursor.close()
+
+
+def get_engine(db_key: str) -> Engine:
+    key = _engine_key(db_key)
     with _ENGINES_LOCK:
-        engine = _ENGINES.get(path)
+        engine = _ENGINES.get(key)
         if engine is not None:
             return engine
-        parent = Path(path).parent
-        if str(parent) not in ("", "."):
-            parent.mkdir(parents=True, exist_ok=True)
-        engine = create_engine(f"sqlite:///{path}", connect_args=_connect_args(), future=True)
-
-        @event.listens_for(engine, "connect")
-        def _sqlite_pragmas(dbapi_connection, _connection_record) -> None:  # type: ignore[no-untyped-def]
-            cursor = dbapi_connection.cursor()
-            try:
-                cursor.execute("PRAGMA journal_mode=WAL")
-                cursor.execute("PRAGMA busy_timeout=8000")
-            finally:
-                cursor.close()
-
-        _ENGINES[path] = engine
+        if is_database_url(db_key):
+            url = str(db_key)
+            if url.startswith("sqlite"):
+                engine = create_engine(url, connect_args=_connect_args(), future=True)
+                _attach_sqlite_pragmas(engine)
+            else:
+                engine = create_engine(
+                    url,
+                    pool_pre_ping=True,
+                    pool_size=5,
+                    max_overflow=10,
+                    future=True,
+                )
+        else:
+            path = key
+            parent = Path(path).parent
+            if str(parent) not in ("", "."):
+                parent.mkdir(parents=True, exist_ok=True)
+            engine = create_engine(f"sqlite:///{path}", connect_args=_connect_args(), future=True)
+            _attach_sqlite_pragmas(engine)
+        _ENGINES[key] = engine
         return engine
 
 
-def dispose_engine(db_path: str) -> None:
-    path = _path_key(db_path)
+def dispose_engine(db_key: str) -> None:
+    key = _engine_key(db_key)
     with _ENGINES_LOCK:
-        engine = _ENGINES.pop(path, None)
-        _INITIALIZED.discard(path)
+        engine = _ENGINES.pop(key, None)
+        _INITIALIZED.discard(key)
     if engine is not None:
         engine.dispose()
 
 
 @contextmanager
-def session_scope(db_path: str) -> Iterator[Session]:
-    session = Session(get_engine(db_path))
+def session_scope(db_key: str) -> Iterator[Session]:
+    session = Session(get_engine(db_key))
     try:
         yield session
     finally:
         session.close()
 
 
-def session_for(db_path: str) -> Session:
-    return Session(get_engine(db_path))
+def session_for(db_key: str) -> Session:
+    return Session(get_engine(db_key))
 
 
 def row_dict(obj: SQLModel | None) -> dict | None:
@@ -342,15 +378,51 @@ def _apply_column_migrations(engine: Engine) -> None:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
 
-def initialize_database(db_path: str) -> None:
-    """Create/upgrade schema idempotently and ensure tower metadata."""
-    engine = get_engine(db_path)
-    SQLModel.metadata.create_all(engine)
-    _apply_column_migrations(engine)
-    with session_scope(db_path) as session:
+def reset_sequences(db_key: str) -> None:
+    """Synchronize PostgreSQL SERIAL sequences after explicit-id copies.
+
+    SQLite does not need this (its rowid allocator follows MAX(id) itself).
+    This is schema/maintenance SQL, not application data access.
+    """
+    engine = get_engine(db_key)
+    if engine.dialect.name != "postgresql":
+        return
+    with engine.begin() as conn:
+        for table in SQLModel.metadata.sorted_tables:
+            pk_cols = list(table.primary_key.columns)
+            if len(pk_cols) != 1 or pk_cols[0].name != "id":
+                continue
+            if not isinstance(pk_cols[0].type, Integer):
+                continue
+            max_id = conn.execute(sa_select(func.coalesce(func.max(pk_cols[0]), 0))).scalar_one()
+            seq_name = conn.execute(
+                text("SELECT pg_get_serial_sequence(:table_name, :column_name)"),
+                {"table_name": table.name, "column_name": "id"},
+            ).scalar_one()
+            if not seq_name:
+                continue
+            if max_id and int(max_id) > 0:
+                conn.execute(
+                    text("SELECT setval(:seq_name, :max_id, true)"),
+                    {"seq_name": seq_name, "max_id": int(max_id)},
+                )
+            else:
+                conn.execute(
+                    text("SELECT setval(:seq_name, 1, false)"),
+                    {"seq_name": seq_name},
+                )
+
+
+def initialize_database(db_key: str) -> None:
+    """Apply Alembic migrations and ensure tower metadata."""
+    from . import migrations as migration_ops
+
+    migration_ops.run_migrations(db_key)
+    engine = get_engine(db_key)
+    with session_scope(db_key) as session:
         meta = {row.key: row.value for row in session.exec(select(TowerMeta)).all()}
         if meta.get("app_id") and meta["app_id"] != TOWER_APP_ID:
-            raise AppError("This SQLite file is not an Amnezia Tower database", 409)
+            raise AppError("This database is not an Amnezia Tower database", 409)
         app_row = session.get(TowerMeta, "app_id")
         if app_row is None:
             session.add(TowerMeta(key="app_id", value=TOWER_APP_ID))
@@ -369,17 +441,18 @@ def initialize_database(db_path: str) -> None:
         if session.get(CloudflareSetting, 1) is None:
             session.add(CloudflareSetting(id=1))
         session.commit()
-    _INITIALIZED.add(_path_key(db_path))
+    _INITIALIZED.add(_engine_key(db_key))
 
 
-def database_initialized(db_path: str) -> bool:
-    return _path_key(db_path) in _INITIALIZED
+def database_initialized(db_key: str) -> bool:
+    return _engine_key(db_key) in _INITIALIZED
 
 
 __all__ = [
     "TowerMeta", "Server", "ManagedClient", "ServerService", "Job", "JobLock",
     "PanelUser", "PanelUserService", "CloudflareSetting", "ServerHistory",
     "Peer", "Sample", "Snapshot", "Event",
+    "is_database_url", "sqlalchemy_url",
     "get_engine", "dispose_engine", "session_scope", "session_for", "row_dict",
-    "initialize_database", "database_initialized",
+    "initialize_database", "database_initialized", "reset_sequences",
 ]

@@ -43,10 +43,11 @@ def create_app(settings: Settings | None = None, *, start_workers: bool = True) 
         jobs = container.job_service()
         jobs.recover_jobs()
         logger.info(
-            "Amnezia Tower starting app=%s schema=v%s db=%s log_file=%s workers=%s",
+            "Amnezia Tower starting app=%s schema=v%s db_backend=%s db=%s log_file=%s workers=%s",
             TOWER_APP_ID,
             TOWER_SCHEMA_VERSION,
-            runtime_settings.dashboard_db,
+            runtime_settings.database_backend,
+            runtime_settings.resolved_database_location,
             runtime_settings.resolved_log_file,
             "on" if start_workers else "off",
         )

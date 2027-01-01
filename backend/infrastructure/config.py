@@ -4,6 +4,7 @@ from __future__ import annotations
 import socket
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,9 +25,18 @@ class Settings(BaseSettings):
     # HTTP / deployment
     dashboard_host: str = "0.0.0.0"
     dashboard_port: int = 8080
-    dashboard_db: str = "/data/activity.db"
     dashboard_user: str = "admin"
     dashboard_password: str = ""
+
+    # Database backend selection: sqlite (default) or postgres.
+    dashboard_db_backend: str = "sqlite"
+    dashboard_db: str = "/data/activity.db"
+    dashboard_database_url: str = ""
+    postgres_host: str = "postgres"
+    postgres_port: int = Field(default=5432, ge=1, le=65535)
+    postgres_db: str = "amnezia_tower"
+    postgres_user: str = "amnezia"
+    postgres_password: str = "amnezia"
 
     # Activity collector / local fallback monitoring
     awg_containers: str = "amnezia-awg2"
@@ -68,6 +78,40 @@ class Settings(BaseSettings):
     def _normalize_log_level(cls, value: Any) -> str:
         return str(value or "INFO").strip().upper() or "INFO"
 
+    @field_validator("dashboard_db_backend", mode="before")
+    @classmethod
+    def _normalize_db_backend(cls, value: Any) -> str:
+        text = str(value or "sqlite").strip().lower()
+        if text in ("sqlite", "sqlite3"):
+            return "sqlite"
+        if text in ("postgres", "postgresql", "psql", "pg"):
+            return "postgres"
+        raise ValueError("DASHBOARD_DB_BACKEND must be 'sqlite' or 'postgres'")
+
+    @model_validator(mode="after")
+    def _resolve_database(self) -> "Settings":
+        url = str(self.dashboard_database_url or "").strip()
+        configured = str(self.dashboard_db or "").strip()
+        if url:
+            self.dashboard_database_url = url
+            self.dashboard_db = url
+            configured = url
+        if "://" in configured:
+            lower = configured.lower()
+            if lower.startswith(("postgresql", "postgres")):
+                self.dashboard_db_backend = "postgres"
+            elif lower.startswith("sqlite"):
+                self.dashboard_db_backend = "sqlite"
+            return self
+        if self.dashboard_db_backend == "postgres":
+            user = quote(str(self.postgres_user), safe="")
+            password = quote(str(self.postgres_password), safe="")
+            host = str(self.postgres_host).strip()
+            port = int(self.postgres_port)
+            database = quote(str(self.postgres_db), safe="")
+            self.dashboard_db = f"postgresql+psycopg://{user}:{password}@{host}:{port}/{database}"
+        return self
+
     @model_validator(mode="after")
     def _clamp(self) -> "Settings":
         self.scrape_interval = max(5, int(self.scrape_interval))
@@ -84,6 +128,25 @@ class Settings(BaseSettings):
     def containers(self) -> list[str]:
         items = [c.strip() for c in str(self.awg_containers or "").split(",") if c.strip()]
         return items or ["amnezia-awg2"]
+
+    @property
+    def database_backend(self) -> str:
+        key = str(self.dashboard_db or "")
+        if "://" in key:
+            return "postgres" if key.lower().startswith(("postgresql", "postgres")) else "sqlite"
+        return self.dashboard_db_backend
+
+    @property
+    def resolved_database_location(self) -> str:
+        key = str(self.dashboard_db or "")
+        if "://" not in key:
+            return key
+        try:
+            from sqlalchemy.engine import make_url
+
+            return make_url(key).render_as_string(hide_password=True)
+        except Exception:  # noqa: BLE001
+            return key.split("@")[-1]
 
     @property
     def resolved_log_file(self) -> Path:

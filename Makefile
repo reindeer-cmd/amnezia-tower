@@ -6,19 +6,40 @@ COMPOSE ?= docker compose
 DOCKER_CONTEXT ?= default
 export DOCKER_CONTEXT
 CONTAINER ?= amnezia-vpn-dashboard
+DB_BACKEND ?= sqlite
 
-.PHONY: help start up tower stop down reset restart build rebuild logs logs-backend ps health shell \
+.PHONY: help start start-sqlite start-postgres up tower stop down reset restart build rebuild \
+        dev dev-sqlite dev-postgres watch \
+        logs logs-backend logs-postgres ps health shell db-shell \
         frontend-install frontend-build frontend-dev typecheck \
-        poetry-install poetry-lock backend backend-dev test compose-config deploy clean
+        poetry-install poetry-lock migrate migration-new backend backend-dev test \
+        compose-config deploy clean
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_.-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-start: ## Build frontend/backend image and start the tower with Docker Compose
+start: ## Build frontend/backend image and start the tower with Docker Compose (SQLite by default)
 	$(COMPOSE) up -d --build
+
+start-sqlite: ## Start the tower with the SQLite backend (DASHBOARD_DB_BACKEND=sqlite)
+	DASHBOARD_DB_BACKEND=sqlite $(COMPOSE) up -d --build
+
+start-postgres: ## Start the tower with the PostgreSQL backend (DASHBOARD_DB_BACKEND=postgres)
+	DASHBOARD_DB_BACKEND=postgres $(COMPOSE) up -d --build
 
 up: start ## Alias for start
 tower: start ## Alias for start
+
+dev: ## Run Docker Compose dev watch mode (SQLite by default; reloads on file changes)
+	DASHBOARD_DB_BACKEND=$(DB_BACKEND) $(COMPOSE) watch
+
+dev-sqlite: ## Dev watch mode with the SQLite backend
+	DASHBOARD_DB_BACKEND=sqlite $(COMPOSE) watch
+
+dev-postgres: ## Dev watch mode with the PostgreSQL backend
+	DASHBOARD_DB_BACKEND=postgres $(COMPOSE) watch
+
+watch: dev ## Alias for dev
 
 build: ## Build the tower Docker image (includes the Vue frontend)
 	$(COMPOSE) build
@@ -26,22 +47,25 @@ build: ## Build the tower Docker image (includes the Vue frontend)
 rebuild: ## Rebuild the image and recreate containers
 	$(COMPOSE) up -d --build --force-recreate
 
-stop: ## Stop the tower containers
+stop: ## Stop the tower and PostgreSQL containers (keeps data volumes)
 	$(COMPOSE) down
 
 down: stop ## Alias for stop
 
-reset: ## Stop tower and delete its Docker data volume (fresh database/logs)
+reset: ## Stop containers and delete ALL tower data volumes (SQLite DB, Postgres, logs = fresh)
 	$(COMPOSE) down -v --remove-orphans
 
 restart: ## Restart the tower containers
 	$(COMPOSE) restart
 
-logs: ## Follow container logs
+logs: ## Follow tower container logs
 	$(COMPOSE) logs -f vpn-dashboard
 
-logs-backend: ## Tail the backend log file inside the container
+logs-backend: ## Tail the backend log file inside the tower container
 	$(COMPOSE) exec vpn-dashboard tail -f /data/logs/amnezia-tower.log
+
+logs-postgres: ## Follow PostgreSQL container logs
+	$(COMPOSE) logs -f postgres
 
 ps: ## Show container status
 	$(COMPOSE) ps
@@ -52,6 +76,9 @@ health: ## Check the tower health endpoint
 shell: ## Open a shell inside the running tower container
 	$(COMPOSE) exec vpn-dashboard sh
 
+db-shell: ## Open psql in the PostgreSQL container
+	$(COMPOSE) exec postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
 compose-config: ## Validate and print the resolved Docker Compose config
 	$(COMPOSE) config
 
@@ -60,6 +87,13 @@ poetry-install: ## Install Python dependencies into the Poetry virtualenv
 
 poetry-lock: ## Refresh poetry.lock after pyproject.toml changes
 	$(POETRY) lock
+
+migrate: ## Apply Alembic migrations using current environment settings
+	$(POETRY) run alembic upgrade head
+
+migration-new: ## Generate an Alembic autogenerate migration: make migration-new m="add table"
+	@test -n "$(m)" || (echo 'Usage: make migration-new m="description"'; exit 2)
+	$(POETRY) run alembic revision --autogenerate -m "$(m)"
 
 frontend-install: ## Install frontend dependencies locally (Node.js/npm required)
 	cd frontend && npm install --no-audit --no-fund
@@ -84,5 +118,5 @@ test: ## Run backend tests through Poetry
 
 deploy: start ## Deploy the tower via Docker Compose
 
-clean: ## Stop containers (keeps the named data volume)
+clean: ## Stop containers and remove orphan containers (keeps data volumes)
 	$(COMPOSE) down --remove-orphans

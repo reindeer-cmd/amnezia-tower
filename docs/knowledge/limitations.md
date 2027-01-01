@@ -61,14 +61,21 @@
 
 ## Database
 
+- SQLite is the default backend; PostgreSQL is optional via
+  `DASHBOARD_DB_BACKEND=postgres`. Both backends share the same SQLModel schema
+  and Alembic migrations (`backend/migrations/versions/`).
 - Import rejects foreign SQLite files and tower DBs with schema version lower
   than the running panel (currently schema `3`). A newer-version DB is accepted
   and its version is preserved; very new unknown tables/features may not be
-  understood by older code.
+  understood by older code. On PostgreSQL import only tables/columns known to
+  the current SQLModel metadata are copied.
 - Export/import moves the whole tower DB including credentials — secure the
   exported file.
 - Database import requires no other active background jobs and reloads UI state
   after completion.
+- Pre-Alembic SQLite/PostgreSQL databases are adopted once at startup (missing
+  tables/columns added and stamped at head), but schema downgrades are never
+  performed.
 - The FastAPI app is designed to run as a **single uvicorn worker**: background
   workers and the job executor are in-process (`JOB_WORKERS` threads). Running
   multiple uvicorn workers would duplicate collectors/tracker/quota loops.

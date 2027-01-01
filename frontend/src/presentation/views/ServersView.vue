@@ -57,16 +57,16 @@ onMounted(async () => {
           <span class="icon-tile"><AppIcon name="database" :size="19" /></span>
           <div>
             <h3>Tower database</h3>
-            <p>Backup, move or restore the Amnezia Tower SQLite database</p>
+            <p>Backup, move or restore the Amnezia Tower database</p>
           </div>
         </div>
         <span class="badge" :class="database.info?.app_id === 'amnezia-tower' ? 'online' : 'warn'">
-          {{ database.info?.app_id || "amnezia-tower" }} · schema v{{ database.info?.schema_version ?? "?" }}
+          {{ database.info?.app_id || "amnezia-tower" }} · {{ database.info?.backend || "sqlite" }} · schema v{{ database.info?.schema_version ?? "?" }}
         </span>
       </header>
       <div class="database-grid">
         <div class="db-stat">
-          <span class="k">Database file</span>
+          <span class="k">Database ({{ database.info?.backend || "sqlite" }})</span>
           <b class="mono">{{ database.info?.filename || "activity.db" }}</b>
         </div>
         <div class="db-stat">
@@ -87,7 +87,7 @@ onMounted(async () => {
           <input ref="dbInput" type="file" accept=".db,.sqlite,.sqlite3,application/octet-stream" class="hidden" @change="onImportFile" />
         </div>
       </div>
-      <p class="hint">Export downloads a consistent SQLite snapshot. Import accepts only Amnezia Tower databases whose schema version is not lower than v{{ database.info?.current_schema_version ?? "?" }}.</p>
+      <p class="hint">Export downloads a consistent portable SQLite snapshot (from SQLite or PostgreSQL). Import accepts only Amnezia Tower databases whose schema version is not lower than v{{ database.info?.current_schema_version ?? "?" }} and applies them to the active backend.</p>
     </article>
 
     <div v-if="servers.error" class="banner"><AppIcon name="alert" :size="16" /> Failed to load servers: {{ servers.error }}</div>

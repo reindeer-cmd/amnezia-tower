@@ -346,6 +346,7 @@ class JobStore:
                     finished_at=now,
                 )
                 session.add(job)
+                recreated = True
             else:
                 job.status = status
                 job.finished_at = now
@@ -358,21 +359,33 @@ class JobStore:
                     job.message = error or "Failed"
                     job.error = error
                 session.add(job)
+                recreated = False
             session.execute(delete(orm.JobLock).where(orm.JobLock.job_id == int(job_id)))
             session.commit()
+        if recreated:
+            # PostgreSQL sequences need to follow an explicit-id row inserted
+            # after an import replaced the database contents.
+            orm.reset_sequences(self.db_path)
 
-    def recover_jobs(self) -> None:
+    def recover_jobs(self, keep_job_id: int | None = None) -> None:
         with orm.session_scope(self.db_path) as session:
             now = int(time.time())
             active = session.exec(
                 select(orm.Job).where(orm.Job.status.in_(ACTIVE_STATUSES))
             ).all()
             for job in active:
+                if keep_job_id is not None and int(job.id) == int(keep_job_id):
+                    continue
                 job.status = "failed"
                 job.error = job.error or "Dashboard restarted while job was running"
                 job.finished_at = now
                 session.add(job)
-            session.execute(delete(orm.JobLock))
+            if keep_job_id is not None:
+                session.execute(
+                    delete(orm.JobLock).where(orm.JobLock.job_id != int(keep_job_id))
+                )
+            else:
+                session.execute(delete(orm.JobLock))
             session.commit()
 
 

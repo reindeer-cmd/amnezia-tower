@@ -7,9 +7,10 @@ configuration, schema, workflows, or limitations change.
 ## Reading order for agents and contributors
 
 1. [`../AGENTS.md`](../AGENTS.md) — repo rules, commands, and safety checks.
-2. This index and the category relevant to the task.
-3. [`AGENTS.md`](AGENTS.md) — documentation maintenance rules.
-4. The code and tests for the area being changed.
+2. [`../HOWTO.md`](../HOWTO.md) — complete setup, run and database-backend guide.
+3. This index and the category relevant to the task.
+4. [`AGENTS.md`](AGENTS.md) — documentation maintenance rules.
+5. The code and tests for the area being changed.
 
 ## Standard categories
 
@@ -24,12 +25,13 @@ configuration, schema, workflows, or limitations change.
 ## Architecture
 
 - [System overview](architecture/overview.md) — components, threads, data flow.
-- [Database](architecture/database.md) — SQLite tables, metadata/versioning, retention.
+- [Database](architecture/database.md) — SQLite/PostgreSQL backends, Alembic migrations, tables, metadata/versioning, retention.
 - [Background jobs](architecture/background-jobs.md) — job queue, progress, target locks.
 
 ## Operations
 
-- [Deployment](operations/deployment.md) — local Docker run, volume, health, upgrades.
+- [Complete setup and run guide (HOWTO)](../HOWTO.md) — Docker/SQLite/PostgreSQL setup, migrations, local dev, troubleshooting.
+- [Deployment](operations/deployment.md) — local Docker run, volumes, health, Compose watch dev mode, upgrades.
 - [Server management](operations/server-management.md) — add/probe/provision servers, services, history.
 - [User management](operations/user-management.md) — server users, panel users, quotas, offline enforcement.
 - [Database backup and migration](operations/database-backup.md) — export/import rules and validation.

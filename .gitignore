@@ -12,6 +12,7 @@ __pycache__/
 *.log
 .env
 .env.*
+!.env.example
 
 # Developer-local environment selectors/virtualenvs
 .python-version

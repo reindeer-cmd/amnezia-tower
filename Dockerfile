@@ -50,6 +50,7 @@ COPY --from=python-builder /opt/venv /opt/venv
 
 WORKDIR /app
 COPY clients.json ./
+COPY alembic.ini ./
 COPY backend ./backend
 COPY --from=frontend-builder /build/static ./static
 

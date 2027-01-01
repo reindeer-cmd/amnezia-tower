@@ -88,8 +88,8 @@ class JobService:
                 normalized.append((str(item[0]), str(item[1])))
         self.store.check_locks(normalized)
 
-    def recover_jobs(self) -> None:
-        self.store.recover_jobs()
+    def recover_jobs(self, keep_job_id: int | None = None) -> None:
+        self.store.recover_jobs(keep_job_id=keep_job_id)
 
     def wait_for_job(self, job_id: int, timeout: float = 30.0) -> dict[str, Any]:
         deadline = time.monotonic() + timeout

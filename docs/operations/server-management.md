@@ -1,6 +1,8 @@
 # Server management
 
 Servers are managed from **All servers** and the per-server workspace sidebar.
+When no server exists yet, the **Overview** page hides the activity overview and
+shows only the add-server section.
 
 ## Add and configure a server
 

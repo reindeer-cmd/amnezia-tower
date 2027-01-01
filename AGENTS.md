@@ -2,10 +2,11 @@
 
 Amnezia Tower is a local Docker web management panel for remote self-hosted
 Amnezia servers (SSH-based). Backend is FastAPI + Pydantic v2 + SQLModel
-(SQLAlchemy) over SQLite, organized in clean layers with a
-dependency-injector container; frontend is a Vue 3 + TypeScript + Vite + Pinia
-app. This repository contains the complete dashboard project and its living
-documentation.
+(SQLAlchemy) over SQLite or PostgreSQL (Alembic migrations), organized in clean
+layers with a dependency-injector container; frontend is a Vue 3 + TypeScript +
+Vite + Pinia app. This repository contains the complete dashboard project and
+its living documentation; start with [`HOWTO.md`](HOWTO.md) for complete
+setup/run instructions.
 
 ## Mandatory workflow for every agent
 
@@ -52,13 +53,17 @@ documentation.
 .
 ├── AGENTS.md                 # this file
 ├── README.md                 # project overview/quick start
+├── HOWTO.md                  # complete setup/run/configuration guide
 ├── pyproject.toml            # Poetry dependencies/groups + pytest config (no packaging)
 ├── poetry.lock               # locked Python dependencies
+├── alembic.ini               # Alembic migration configuration
+├── .env.example              # documented environment template (copy to .env)
 ├── backend/
 │   ├── api/                  # FastAPI factory, middleware, routers, DI deps
 │   ├── application/          # use cases, JobService, activity worker, workers
 │   ├── domain/               # Pydantic models, errors, constants
-│   ├── infrastructure/       # SQLModel ORM, SQLite, SSH/remote adapters, logging
+│   ├── infrastructure/       # SQLModel ORM, SQLite/PostgreSQL engines, Alembic runner, SSH adapters, logging
+│   ├── migrations/           # Alembic env.py, script template, versioned migrations
 │   ├── container.py          # dependency-injector AppContainer
 │   └── main.py               # uvicorn entrypoint
 ├── frontend/                 # Vue 3 + TypeScript + Vite + Pinia app (see frontend/AGENTS.md)
@@ -81,9 +86,16 @@ make poetry-install
 make test
 
 # local deployment (Docker Compose builds Vue frontend + FastAPI image)
-make start
+make start               # SQLite default (also starts postgres service)
+make start-postgres      # DASHBOARD_DB_BACKEND=postgres
+make start-sqlite        # switch back to SQLite
+make dev                 # docker compose watch (live reload backend, rebuild frontend)
 make logs
 make health
+
+# migrations
+make migrate             # poetry run alembic upgrade head
+make migration-new m="description"  # autogenerate migration after model changes
 
 # frontend development
 make frontend-install
@@ -110,14 +122,19 @@ poetry run python -m backend.main
   middleware, `response_model`, status codes). Do not return unvalidated raw
   request data.
 - **Database/ORM:** use SQLModel/SQLAlchemy models and sessions from
-  `backend/infrastructure/orm.py`. Do not add raw SQL data queries
+  `backend/infrastructure/orm.py`. Both SQLite (default) and PostgreSQL are
+  supported; backend is selected with `DASHBOARD_DB_BACKEND` (or an explicit
+  `DASHBOARD_DATABASE_URL`). Do not add raw SQL data queries
   (`SELECT`/`INSERT`/`UPDATE`/`DELETE`) in backend modules; only connection
-  PRAGMAs/DDL migrations and SQLite's backup API are allowed outside the ORM.
-  Raise `AppError` for expected failures. Keep modules
-  small and feature-focused.
-- **Schema version:** SQLite WAL, schema created/migrated idempotently via
-  `backend/infrastructure/orm.py`. `TOWER_SCHEMA_VERSION` lives in
-  `backend/domain/constants.py` and must be incremented when schema changes;
+  PRAGMAs, Alembic DDL migrations, SQLite's backup API and PostgreSQL sequence
+  maintenance (`reset_sequences`) are allowed outside the ORM. Raise `AppError`
+  for expected failures. Keep modules small and feature-focused.
+- **Schema migrations/version:** Alembic files live in
+  `backend/migrations/versions/` with `alembic.ini` and
+  `backend/infrastructure/migrations.py` (startup runner + legacy DB adoption).
+  Do not use `create_all` for normal startup; add migrations and run
+  `alembic upgrade head` automatically at startup. `TOWER_SCHEMA_VERSION` lives
+  in `backend/domain/constants.py` and must be incremented when schema changes;
   existing DB versions must never be lowered. `tower_meta` stores
   `app_id = amnezia-tower` and `schema_version` (currently `3`).
 - **Background work:** SSH/server/service/user/config/database-import and
@@ -167,21 +184,27 @@ poetry run python -m backend.main
   real server IPs, personal usernames, runtime SQLite DBs, exports, logs,
   captures, or `.env` files. Use documentation placeholders (`203.0.113.10`,
   `example`).
-- Do not store runtime state in Git; the local Docker volume
-  `vpn-dashboard-data` holds `/data/activity.db` and `/data/logs/`.
+- Do not store runtime state in Git; Docker volumes
+  `vpn-dashboard-data` (SQLite `/data/activity.db` and `/data/logs/`) and
+  `vpn-dashboard-postgres` (PostgreSQL data) hold runtime state. `.env` is
+  git-ignored; `.env.example` is committed without real secrets.
 - Tests must not connect to real servers or write real credentials; use
   temporary directories/databases and pure functions/mocks.
 - Keep `clients.json` empty in the repo; user overrides belong in local runtime
   files.
+- SQLite and PostgreSQL are first-class backends; test schema/migration/query
+  changes against both (SQLite suite plus optional PostgreSQL integration test
+  with `TOWER_TEST_POSTGRES_URL`). `make dev` runs Docker Compose watch; keep
+  `develop.watch` rules in `docker-compose.yml` in sync with the source layout.
 
 ## Where to update docs
 
 | Change | Update |
 |---|---|
 | Backend structure/data flow/layers | `docs/architecture/overview.md` |
-| Tables/schema/migrations/ORM/retention | `docs/architecture/database.md` |
+| Tables/schema/Alembic migrations/ORM/retention/backends | `docs/architecture/database.md` |
 | Jobs/locks/progress/executors | `docs/architecture/background-jobs.md` |
-| Docker/env/logging/deploy/tests | `docs/operations/deployment.md`, `docs/reference/configuration.md` |
+| Docker/env/logging/deploy/dev watch/tests/Postgres | `docs/operations/deployment.md`, `docs/reference/configuration.md`, `HOWTO.md` |
 | Server/service/provisioning/history | `docs/operations/server-management.md`, `docs/reference/protocols.md` |
 | Panel/raw users, quotas, enforcer | `docs/operations/user-management.md` |
 | Export/import/version rules | `docs/operations/database-backup.md` |

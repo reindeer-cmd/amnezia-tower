@@ -164,6 +164,8 @@ export interface DatabaseInfo {
   current_schema_version: number;
   compatible: boolean;
   filename?: string;
+  backend?: string;
+  location?: string;
 }
 
 export interface ServerHistoryPoint {

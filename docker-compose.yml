@@ -1,9 +1,30 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: amnezia-vpn-dashboard-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-amnezia_tower}
+      POSTGRES_USER: ${POSTGRES_USER:-amnezia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-amnezia}
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - vpn-dashboard-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-amnezia} -d ${POSTGRES_DB:-amnezia_tower}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
   vpn-dashboard:
     build: .
     image: amnezia-vpn-dashboard:local
     container_name: amnezia-vpn-dashboard
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
@@ -11,7 +32,14 @@ services:
       - ./clients.json:/app/clients.json:ro
     environment:
       AWG_CONTAINERS: ${AWG_CONTAINERS:-amnezia-awg2}
-      DASHBOARD_DB: /data/activity.db
+      DASHBOARD_DB_BACKEND: ${DASHBOARD_DB_BACKEND:-sqlite}
+      DASHBOARD_DB: ${DASHBOARD_DB:-/data/activity.db}
+      DASHBOARD_DATABASE_URL: ${DASHBOARD_DATABASE_URL:-}
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres}
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-amnezia_tower}
+      POSTGRES_USER: ${POSTGRES_USER:-amnezia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-amnezia}
       CLIENTS_FILE: /app/clients.json
       SERVER_NAME: ${SERVER_NAME:-Amnezia VPN}
       DASHBOARD_HOST: 0.0.0.0
@@ -35,6 +63,34 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    develop:
+      watch:
+        # Fast path: sync changed backend files into the running container and
+        # restart it so Python code, Alembic migrations and config reload.
+        - action: sync+restart
+          path: ./backend
+          target: /app/backend
+          ignore:
+            - __pycache__
+            - "**/__pycache__"
+            - "**/*.pyc"
+            - tests
+        - action: sync+restart
+          path: ./alembic.ini
+          target: /app/alembic.ini
+        # Frontend assets and dependencies are baked into the image: rebuild.
+        - action: rebuild
+          path: ./frontend
+          ignore:
+            - node_modules
+            - dist
+        - action: rebuild
+          path: ./Dockerfile
+        - action: rebuild
+          path: ./pyproject.toml
+        - action: rebuild
+          path: ./poetry.lock
 
 volumes:
   vpn-dashboard-data:
+  vpn-dashboard-postgres:

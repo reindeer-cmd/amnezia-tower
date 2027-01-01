@@ -1,11 +1,54 @@
 # Database
 
-Tower uses one SQLite database (`DASHBOARD_DB`, default `/data/activity.db`)
-inside the local Docker volume. All application data access uses
-**SQLModel/SQLAlchemy** ORM models and sessions defined in
-`backend/infrastructure/orm.py`; backend modules do not execute raw SQL data
-queries. SQLite connections enable WAL mode and a busy timeout via connection
-hook, and idempotent DDL migrations are applied at startup.
+Tower supports two database backends selected with `DASHBOARD_DB_BACKEND`:
+
+| Backend | Selection | Default location | Driver/URL |
+|---|---|---|---|
+| SQLite (default) | `DASHBOARD_DB_BACKEND=sqlite` | `DASHBOARD_DB=/data/activity.db` | `sqlite:///...` via Python stdlib |
+| PostgreSQL | `DASHBOARD_DB_BACKEND=postgres` | Compose service `postgres:5432` | `psycopg` v3 (`postgresql+psycopg://...`) |
+
+`DASHBOARD_DATABASE_URL` can also supply a full SQLAlchemy URL and overrides the
+component settings. In Docker, `POSTGRES_HOST=postgres`, `POSTGRES_PORT=5432`,
+and `POSTGRES_DB`/`POSTGRES_USER`/`POSTGRES_PASSWORD` configure the connection.
+The application never logs passwords; database info/status masks them.
+
+All application data access uses **SQLModel/SQLAlchemy** ORM models and sessions
+defined in `backend/infrastructure/orm.py`; backend modules do not execute raw
+SQL data queries. SQLite connections enable WAL mode and a busy timeout via a
+connection hook; PostgreSQL engines use `pool_pre_ping` with a small pool so
+worker threads can share them safely.
+
+## Schema migrations (Alembic)
+
+Schema creation and upgrades are owned by **Alembic**:
+
+- `alembic.ini` — Alembic configuration (project root)
+- `backend/migrations/env.py` — SQLite/PostgreSQL-aware environment. The URL is
+  resolved from the app `Settings` for CLI usage, or an engine is passed by the
+  in-app runner.
+- `backend/migrations/versions/363a02a2d3c0_initial_schema.py` — initial schema
+  (all tower tables, indexes, unique constraints)
+- `backend/infrastructure/migrations.py` — startup runner used by the app
+
+On startup `orm.initialize_database()` calls `migrations.run_migrations()` to
+apply `upgrade head` to the active backend before ensuring tower metadata and
+starting workers.
+
+- **Legacy adoption:** databases from pre-Alembic Tower releases have
+  `tower_meta` but no `alembic_version`. They are adopted once: missing tables
+  are created from SQLModel metadata and legacy column additions are applied
+  idempotently, then the database is stamped at head. A database with a foreign
+  `tower_meta.app_id` is rejected before stamping.
+- **Manual commands:** `poetry run alembic upgrade head` /
+  `make migrate`, `alembic current`, `alembic history`,
+  `make migration-new m="description"` (autogenerate). Run them with the same
+  `DASHBOARD_DB_BACKEND`/connection env as the app. Inside the container:
+  `docker compose exec vpn-dashboard alembic current`.
+- **New schema changes:** edit the SQLModel models in `orm.py`, bump
+  `TOWER_SCHEMA_VERSION`, generate/review an Alembic migration under
+  `backend/migrations/versions/`, and test against SQLite and PostgreSQL.
+- PostgreSQL serial sequences are resynchronized after explicit-id imports via
+  `orm.reset_sequences()` (`pg_get_serial_sequence`/`setval`, maintenance only).
 
 ## Tower metadata and versioning
 
@@ -16,17 +59,15 @@ hook, and idempotent DDL migrations are applied at startup.
 | `app_id` | `amnezia-tower` |
 | `schema_version` | current integer schema version (`3` at time of writing) |
 
-- On startup `initialize_database()` (in `backend/infrastructure/orm.py`) creates
-  missing tables from the SQLModel metadata, applies idempotent column DDL
-  migrations, and sets `app_id = amnezia-tower`.
+- `initialize_database()` sets `app_id = amnezia-tower` and ensures
+  `schema_version` is at least the running panel's `TOWER_SCHEMA_VERSION`
+  (`backend/domain/constants.py`).
 - Existing schema versions are never lowered: a database with a higher version
   keeps its version value.
 - A database with a different `app_id` is rejected.
-- Schema changes must increment `TOWER_SCHEMA_VERSION` in
-  `backend/domain/constants.py` and add idempotent migrations in
-  `backend/infrastructure/orm.py`.
-- Current migration from v2 adds the `job_locks` table and bumps the version to
-  `3`.
+- `alembic_version` tracks applied Alembic revisions independently of the
+  compatibility marker `tower_meta.schema_version`.
+- Current schema version 3 includes the `job_locks` table.
 
 ## ORM models
 
@@ -35,14 +76,14 @@ SQLModel table classes in `orm.py` mirror the tables below:
 `PanelUser`, `PanelUserService`, `CloudflareSetting`, `ServerHistory`, `Peer`,
 `Sample`, `Snapshot`, `Event`.
 
-- Engines are cached per absolute DB path and sessions are created with
-  `Session` from SQLModel (`session_scope(db_path)`); SQLite uses
-  `check_same_thread=False` and a 15s timeout so worker threads can share an
-  engine safely.
+- Engines are cached per normalized key (absolute SQLite path or database URL)
+  and sessions are created with `Session` from SQLModel
+  (`session_scope(db_key)`); SQLite uses `check_same_thread=False` and a 15s
+  timeout so worker threads can share an engine safely.
 - Use ORM queries (`select`, `session.get`, `session.add`, `session.delete`) and
   SQLAlchemy expression filters/aggregations. Do not add raw SQL data queries.
-- Only connection PRAGMAs (`journal_mode=WAL`, `busy_timeout`), DDL migrations,
-  and the SQLite backup API used by DB export/import operate below the ORM.
+- Only connection PRAGMAs, Alembic DDL migrations, SQLite's backup API used by
+  DB export/import, and PostgreSQL sequence maintenance operate below the ORM.
 
 ## Tables
 
@@ -102,18 +143,31 @@ per-server tracker provides history for every configured server.
 
 ## Export/import
 
-- Export uses the SQLite backup API to create a transactionally consistent
-  snapshot, validates it through the ORM model, and returns it as
+Exports are always portable SQLite snapshots regardless of the active backend:
+
+- **SQLite source:** the SQLite backup API creates a transactionally consistent
+  snapshot.
+- **PostgreSQL source:** all ORM rows are copied into a freshly migrated SQLite
+  snapshot and WAL pages are checkpointed before returning the bytes.
+- Export validates the snapshot through the ORM model and returns it as
   `amnezia-tower-v<version>-<ts>.db`.
-- Import validates integrity, required tower tables (including `job_locks`),
-  `app_id`, and requires `schema_version >= TOWER_SCHEMA_VERSION` (lower
-  versions rejected).
-- Import copies the validated candidate into the live DB with the SQLite backup
-  API in a background job; active jobs block starting an import and the job
-  holds `database:tower` exclusively.
-- After import the ORM engine is reinitialized, stale queued/running jobs from
-  the imported database are marked failed, and the import job result is
-  preserved in the imported database so clients can still poll it.
+
+Import validates the uploaded SQLite snapshot and applies it to the active
+backend:
+
+- Validation checks the SQLite header/integrity, required tower tables
+  (including `job_locks`), `app_id`, and requires `schema_version >=
+  TOWER_SCHEMA_VERSION` (lower versions rejected).
+- **SQLite target:** the validated candidate is copied over the live database
+  with the SQLite backup API and the ORM engine is reinitialized.
+- **PostgreSQL target:** all tower table rows are replaced from the snapshot in
+  one transaction, PostgreSQL sequences are resynchronized, and the ORM engine
+  is reinitialized.
+- The running import job and its lock are embedded in the candidate snapshot so
+  `GET /api/jobs/{id}` remains available during the swap; stale active jobs from
+  the imported data are marked failed and stale locks cleared.
+- Active jobs block starting an import and the job holds `database:tower`
+  exclusively.
 
 See [database backup and migration](../operations/database-backup.md) for the
-operator workflow.
+operator workflow and [HOWTO](../../HOWTO.md) for setup/run commands.

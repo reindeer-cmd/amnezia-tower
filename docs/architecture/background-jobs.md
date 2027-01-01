@@ -83,7 +83,7 @@ Jobs tray/modal; `activeJobFor()` matches any lock in a job's `locks` array.
 - Panel users: create/update/delete/sync and config/link generation.
 - Database: import (export downloads immediately; it checks the lock).
 - Local instant operations (for example saving a Cloudflare/Telegram/DNS config
-  to SQLite or updating panel-user fields before the sync job starts) remain
+  to the tower database or updating panel-user fields before the sync job starts) remain
   synchronous.
 
 ## API

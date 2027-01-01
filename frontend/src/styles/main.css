@@ -927,6 +927,10 @@ body {
 
 .server-card { padding: 18px; display: flex; flex-direction: column; gap: 13px; }
 .empty-card { padding: 26px; color: var(--muted); font-size: 13px; text-align: center; }
+.add-server-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 46px 26px; }
+.add-server-empty h2 { margin: 4px 0 0; font-size: 18px; color: var(--text); }
+.add-server-empty p { margin: 0; max-width: 460px; }
+.add-server-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
 
 .server-head {
   display: flex;
